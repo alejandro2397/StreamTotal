@@ -103,7 +103,24 @@ class FloatingControlService : Service() {
             setBackgroundColor(Color.argb(235, 28, 23, 38))
             addView(statusText, LinearLayout.LayoutParams(-2, -2))
             addView(bitrateText, LinearLayout.LayoutParams(-2, -2))
-            addView(gameButton, LinearLayout.LayoutParams(dp(145), dp(38)))
+            if (alertOptions(securePreferences(applicationContext)).enabled) {
+                val pauseAlerts = Button(this@FloatingControlService).apply {
+                    textSize = 10f
+                    setOnClickListener { Audience.pause() }
+                }
+                scope.launch {
+                    Audience.state.collect { state ->
+                        pauseAlerts.text = if (state.paused) "REANUDAR AVISOS" else "PAUSAR AVISOS"
+                    }
+                }
+                addView(pauseAlerts, LinearLayout.LayoutParams(-1, dp(44)))
+                addView(Button(this@FloatingControlService).apply {
+                    text = "SALTAR MENSAJE"
+                    textSize = 10f
+                    setOnClickListener { Audience.skip() }
+                }, LinearLayout.LayoutParams(-1,dp(44)))
+            }
+            addView(gameButton, LinearLayout.LayoutParams(-1, dp(42)))
             addView(stopButton, LinearLayout.LayoutParams(dp(120), dp(40)))
             visibility = android.view.View.GONE
         }
@@ -126,7 +143,7 @@ class FloatingControlService : Service() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(4), dp(4), dp(4), dp(4))
             setBackgroundColor(Color.TRANSPARENT)
-            addView(panel, LinearLayout.LayoutParams(dp(155), -2))
+            addView(panel, LinearLayout.LayoutParams(dp(176), -2))
             addView(bubble, LinearLayout.LayoutParams(dp(58), dp(58)))
         }
 

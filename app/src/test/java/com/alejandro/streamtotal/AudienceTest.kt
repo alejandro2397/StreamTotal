@@ -1,0 +1,91 @@
+package com.alejandro.streamtotal
+
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
+class AudienceTest {
+    @Test fun recognizeOnlyYoutubeVideoLinks() {
+        val id = "A1b2C3d4_E-"
+        listOf(id, "https://youtu.be/$id?t=2", "https://www.youtube.com/watch?v=$id&x=y",
+            "https://youtube.com/live/$id?si=xyz").forEach { assertEquals(id,videoId(it)) }
+        assertNull(videoId("https://notyoutube.com/watch?v=$id"))
+        assertNull(videoId("https://youtube.com/@channel"))
+    }
+
+    @Test fun distinguishRealPaidEventsFromText() {
+        val item = JSONObject("""{"id":"sample","authorDetails":{"displayName":"Ana"},"snippet":{"type":"superChatEvent","superChatDetails":{"amountDisplayString":"3 USD","userComment":"Hola"}}}""")
+        val event = requireNotNull(youtubeEvent(item))
+        assertTrue(event.support)
+        assertEquals("3 USD",event.amount)
+        assertEquals("Hola",event.message)
+        assertTrue(event.words().contains("Ana"))
+        item.getJSONObject("snippet").put("type","textMessageEvent").put("displayMessage","donated 100")
+        assertFalse(requireNotNull(youtubeEvent(item)).support)
+        val fb = facebookEvent(JSONObject("""{"id":"fb-id","message":"Super Chat 100","from":{"name":"Luis"}}"""))
+        assertFalse(requireNotNull(fb).support)
+    }
+
+    @Test fun tipsNeedApprovalAndSuccessfulStatus() {
+        val row = JSONObject("""{"type":"message","topic":"channel.tips","data":{"_id":"a","approved":"allowed","status":"success","donation":{"user":{"username":"Camila","email":"private@example.org"},"amount":5.9,"currency":"usd","message":"Saludos"}}}""")
+        val tip = requireNotNull(elementsEvent(row))
+        assertEquals("5.90 USD",tip.amount)
+        assertFalse(tip.words().contains("@"))
+        row.getJSONObject("data").put("approved","pending")
+        assertNull(elementsEvent(row))
+        row.getJSONObject("data").put("approved","allowed").put("status","failed")
+        assertNull(elementsEvent(row))
+    }
+
+    @Test fun contributionsPrecedeChatAndNoRepeats() {
+        val queue = AlertQueue(AlertOptions(readChat=true,blocked="ocultar"))
+        val chat = AudienceEvent("yt:1","YouTube","Carla","!voz Buen partido")
+        assertTrue(queue.add(chat))
+        assertFalse(queue.add(chat))
+        assertFalse(queue.add(chat.copy(id="2",message="mensaje sin comando")))
+        assertFalse(queue.add(chat.copy(id="3",message="!voz https://example.org")))
+        assertFalse(queue.add(chat.copy(id="4",message="!voz OCULTAR")))
+        assertTrue(queue.add(chat.copy(id="paid",message="ocultar",support=true)))
+        val first = requireNotNull(queue.next())
+        assertTrue(first.support)
+        assertEquals("",first.message)
+        assertEquals("Buen partido",queue.next()?.message)
+        assertNull(queue.next())
+    }
+
+    @Test fun chatDefaultsToOffAndDeletedMessagesAreRemoved() {
+        val text = AudienceEvent("fb:2","Facebook","Juan","!voz Bien")
+        assertFalse(AlertQueue(AlertOptions()).add(text))
+        val q = AlertQueue(AlertOptions(showChat=true))
+        assertTrue(q.add(text))
+        q.remove(text.id)
+        assertNull(q.next())
+        assertFalse(q.add(text))
+    }
+
+    @Test fun mixerPreservesUnrelatedBytesAndClampsBothChannels() {
+        val mx = AlertMixer()
+        val bytes = ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN)
+            .putInt(7).putShort(30000).putShort(30000).putInt(9)
+        mx.play(shortArrayOf(28000))
+        mx.mix(bytes.array(),4,4)
+        assertEquals(32767,bytes.getShort(4).toInt())
+        assertEquals(32767,bytes.getShort(6).toInt())
+        assertEquals(7,bytes.getInt(0))
+        assertEquals(9,bytes.getInt(8))
+        val dry = ByteArray(32) { 7 }
+        assertArrayEquals(dry.copyOf(),mx.process(dry))
+    }
+
+    @Test fun resampleSpeechAndHonorMute() {
+        val b = ByteBuffer.allocate(48).order(ByteOrder.LITTLE_ENDIAN)
+        b.put("RIFF".toByteArray()).putInt(40).put("WAVEfmt ".toByteArray())
+            .putInt(16).putShort(1).putShort(1).putInt(22050).putInt(44100).putShort(2).putShort(16)
+            .put("data".toByteArray()).putInt(4).putShort(0).putShort(8000)
+        val pcm = samples(b.array())
+        assertArrayEquals(shortArrayOf(0,4000,8000,8000),pcm)
+        assertTrue(soundtrack(shortArrayOf(),pcm,0).all { it.toInt() == 0 })
+    }
+}

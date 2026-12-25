@@ -22,6 +22,7 @@ import com.pedro.encoder.input.sources.audio.InternalAudioSource
 import com.pedro.encoder.input.sources.audio.MixAudioSource
 import com.pedro.encoder.input.sources.audio.MicrophoneSource
 import com.pedro.encoder.input.sources.audio.NoAudioSource
+import com.pedro.encoder.input.sources.audio.SilenceAudioSource
 import com.pedro.encoder.input.sources.video.ScreenSource
 import com.pedro.library.multiple.MultiStream
 import com.pedro.library.multiple.MultiType
@@ -81,6 +82,7 @@ class ScreenStreamService : Service() {
     private inner class Session(private val reconnect: Boolean) {
         var projection: MediaProjection? = null
         private var stream: MultiStream? = null
+        private var alerts: AlertDirector? = null
         private val outputs = RtmpOutputs()
         private var count = 0
         @Volatile private var closed = false
@@ -132,12 +134,16 @@ class ScreenStreamService : Service() {
             val screen = ScreenSource(applicationContext, capture, object : MediaProjection.Callback() {
                 override fun onStop() = event { finish("Android detuvo la captura de pantalla") }
             })
-            val audio = when {
+            val options = alertOptions(securePreferences(applicationContext))
+            val mixer = AlertMixer()
+            val input = when {
                 internal && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ->
                     if (mic) MixAudioSource(capture) else InternalAudioSource(capture)
                 mic -> MicrophoneSource()
+                options.enabled -> SilenceAudioSource()
                 else -> NoAudioSource()
             }
+            val audio = if (options.enabled) WithAlerts(input, mixer) else input
             val checkers = Array<ConnectChecker>(count) { outputs.checker(it) }
             val encoder = MultiStream(applicationContext, checkers, null, null, null, screen, audio)
             stream = encoder
@@ -150,6 +156,7 @@ class ScreenStreamService : Service() {
             }
             encoder.getGlInterface().setForceRender(true, 15)
             encoder.getGlInterface().setCameraOrientation(0)
+            alerts = Audience.begin(applicationContext, options, mixer, encoder.getGlInterface())
             outputs.begin(urls, video.bitrate, reconnect, audio is NoAudioSource,
                 client = { encoder.getStreamClient(MultiType.RTMP, it) },
                 setRate = { encoder.setVideoBitrateOnFly(it) },
@@ -157,6 +164,7 @@ class ScreenStreamService : Service() {
                 stopOne = { index -> worker.execute { runCatching { encoder.stopStream(MultiType.RTMP, index) } } },
                 report = { next ->
                     if (session === this) {
+                        alerts?.connection(next.live)
                         if (next.running) publish(next) else finish(next.status)
                     }
                 })
@@ -178,6 +186,8 @@ class ScreenStreamService : Service() {
         fun close() {
             closed = true
             outputs.clear()
+            Audience.end(alerts)
+            alerts = null
             runCatching { projection?.stop() }
             worker.execute {
                 repeat(count) { index -> runCatching { stream?.stopStream(MultiType.RTMP, index) } }

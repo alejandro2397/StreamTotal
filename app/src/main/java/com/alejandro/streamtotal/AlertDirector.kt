@@ -1,0 +1,161 @@
+package com.alejandro.streamtotal
+
+import android.content.Context
+import android.os.SystemClock
+import com.pedro.library.view.GlInterface
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+internal data class AudienceStatus(
+    val sources: Map<String,String> = emptyMap(),
+    val supports: Int = 0,
+    val paused: Boolean = false,
+    val cue: Cue? = null,
+    val voiceHint: String = "",
+    val recent: List<AudienceEvent> = emptyList()
+)
+
+internal object Audience {
+    private val current = MutableStateFlow(AudienceStatus())
+    val state = current.asStateFlow()
+    private var live: AlertDirector? = null
+    fun begin(context: Context, options: AlertOptions, mixer: AlertMixer, gl: GlInterface): AlertDirector? {
+        if (!options.enabled) return null
+        live?.close()
+        current.value = AudienceStatus()
+        val instance = AlertDirector(context.applicationContext,options,mixer,gl) { current.value = it }
+        live = instance
+        return instance
+    }
+    fun end(instance: AlertDirector?) {
+        if (instance == null || live !== instance) return
+        live = null
+        instance.close()
+        current.value = AudienceStatus()
+    }
+    fun skip() { live?.skip() }
+    fun pause() { live?.pause() }
+}
+
+internal class AlertDirector(
+    context: Context, private val options: AlertOptions, private val mixer: AlertMixer,
+    gl: GlInterface?, private val report: (AudienceStatus) -> Unit
+) {
+    private val app = context.applicationContext
+    private val preview = gl == null
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val queue = AlertQueue(options)
+    private var feeds: AudienceFeeds? = null
+    private val layer = gl?.let { runCatching { BannerLayer(it,options.bottom) }.getOrNull() }
+    private val monitor = Monitor()
+    private var narrator: LocalNarrator? = null
+    private val music = scope.async(Dispatchers.IO) {
+        runCatching { app.resources.openRawResource(R.raw.st_alert).use { samples(it.readBytes()) } }.getOrDefault(shortArrayOf())
+    }
+    private var status = AudienceStatus()
+    private var active: Job? = null
+    private var selected: String? = null
+    private var streaming = preview
+    private var closed = false
+
+    private fun change(next: AudienceStatus) {
+        if (!closed) {
+            status = next
+            report(next)
+        }
+    }
+
+    fun connection(sending: Boolean) {
+        if (preview || closed || sending == streaming) return
+        streaming = sending
+        if (!sending) {
+            skip()
+            return
+        }
+        if (feeds == null) {
+            feeds = AudienceFeeds(options, ::receive, { id ->
+                queue.remove(id)
+                if (selected == id) skip()
+                change(status.copy(recent = status.recent.filterNot { it.id == id }))
+            }) { name, detail ->
+                change(status.copy(sources = status.sources + (name to detail)))
+            }
+            feeds?.start()
+            if (status.sources.isEmpty()) change(status.copy(sources = mapOf("Alertas" to "Sin fuentes. Configúralas antes de transmitir.")))
+        }
+        pump()
+    }
+
+    fun receive(event: AudienceEvent) {
+        if (closed || status.paused || !queue.add(event)) return
+        if (event.support && !preview) change(status.copy(supports = status.supports + 1))
+        pump()
+    }
+
+    private fun pump() {
+        if (closed || status.paused || !streaming || active != null) return
+        val event = queue.next() ?: return
+        selected = event.id
+        active = scope.launch(start = CoroutineStart.LAZY) {
+            try {
+                if (!preview) delay(if (event.support) 700L else 2000L)
+                val read = if (event.support) options.readSupport else options.readChat
+                val speech = if (read && options.volume > 0) {
+                    val voice = narrator ?: LocalNarrator(app).also { narrator = it }
+                    voice.render(event.words())
+                } else shortArrayOf()
+                val tone = if (event.support && options.music && options.volume > 0) music.await() else shortArrayOf()
+                val sound = withContext(Dispatchers.Default) { soundtrack(tone, speech, options.volume) }
+                val cue = Cue(event, SystemClock.elapsedRealtime(), maxOf(if (event.support) 5400L else 3600L,
+                    400L + sound.size * 1000L / SAMPLE_RATE))
+                val visible = preview || event.support || options.showChat
+                val hint = when {
+                    read && options.volume > 0 && speech.isEmpty() -> "Instala una voz sin conexión en español en los ajustes de Android."
+                    !preview && visible && layer == null -> "No se pudo cargar la animación."
+                    else -> ""
+                }
+                change(status.copy(cue = if (visible) cue else null, voiceHint = hint,
+                    recent = (listOf(event) + status.recent).take(6)))
+                if (!preview) mixer.play(sound)
+                if (preview || options.headphones) runCatching { monitor.play(sound) }
+                while (SystemClock.elapsedRealtime() - cue.start < cue.duration) {
+                    if (visible) layer?.show(cue)
+                    delay(55L)
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                change(status.copy(voiceHint = "No se pudo reproducir la alerta. Revisa la voz de Android."))
+            } finally {
+                layer?.hide()
+                mixer.play(null)
+                monitor.stop()
+                change(status.copy(cue = null))
+                active = null
+                selected = null
+                if (!closed) scope.launch { delay(350); pump() }
+            }
+        }
+        active?.start()
+    }
+
+    fun skip() { active?.cancel() }
+    fun pause() {
+        change(status.copy(paused = !status.paused))
+        if (status.paused) {
+            queue.clear()
+            skip()
+        } else pump()
+    }
+    fun close() {
+        if (closed) return
+        closed = true
+        scope.cancel()
+        feeds?.close()
+        narrator?.close()
+        mixer.play(null)
+        monitor.stop()
+        layer?.close()
+    }
+}

@@ -73,7 +73,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private fun securePreferences(context: Context): android.content.SharedPreferences =
+internal fun securePreferences(context: Context): android.content.SharedPreferences =
     EncryptedSharedPreferences.create(
         context,
         "streamtotal_secure",
@@ -269,8 +269,12 @@ private fun StudioScreen() {
     }
 
     val cameraOutputs = remember { RtmpOutputs() }
+    val cameraMixer = remember { AlertMixer() }
+    var cameraAlerts by remember { mutableStateOf<AlertDirector?>(null) }
     fun endCamera(message: String) {
         cameraOutputs.clear()
+        Audience.end(cameraAlerts)
+        cameraAlerts = null
         camera?.let { cam ->
             if (cam.isRecording) runCatching { cam.stopRecord() }
             if (cam.isStreaming) {
@@ -307,7 +311,7 @@ private fun StudioScreen() {
                 Column(Modifier.weight(1f)) {
                     Text("StreamTotal", style = MaterialTheme.typography.titleLarge, color = Color(0xFF19171F))
                     Text(
-                        if (gaming.running) "Pantalla compartida" else if (isStreaming) status else if (tab == "🎮 GAMING") "Estudio de pantalla" else "Estudio de cámara",
+                        if (gaming.running) "Pantalla compartida" else if (isStreaming) status else if (tab == "ALERTAS") "Comunidad" else if (tab == "🎮 GAMING") "Estudio de pantalla" else "Estudio de cámara",
                         style = MaterialTheme.typography.bodySmall,
                         color = if (startedAt > 0L || gaming.live) StreamDanger else Color(0xFF77727F)
                     )
@@ -329,7 +333,7 @@ private fun StudioScreen() {
             }
         }
 
-        if ((tab != "🎮 GAMING" && !gaming.running) || isStreaming || isRecording) Box(
+        if ((tab != "🎮 GAMING" && tab != "ALERTAS" && !gaming.running) || isStreaming || isRecording) Box(
             Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)
                 .heightIn(min = if (compactUi()) 165.dp else 190.dp, max = if (compactUi()) 210.dp else 270.dp)
                 .aspectRatio(16f / 9f, matchHeightConstraintsFirst = false)
@@ -349,7 +353,7 @@ private fun StudioScreen() {
                             override fun surfaceCreated(holder: SurfaceHolder) {
                                 val selected = presets.first { it.name == quality }
                                 multi.prepareVideo(selected.width, selected.height, selected.bitrate)
-                                multi.prepareAudio()
+                                multi.prepareAudio(128_000, 44_100, true)
                                 multi.startPreview()
                             }
                             override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
@@ -370,6 +374,7 @@ private fun StudioScreen() {
         ) {
             listOf(
                 "🎮 GAMING" to "Gaming",
+                "ALERTAS" to "Alertas",
                 "EN VIVO" to "Cámara",
                 "🌐 REDES" to "Redes",
                 "ESCENAS" to "Escenas",
@@ -378,7 +383,7 @@ private fun StudioScreen() {
                 FilterChip(
                     selected = tab == item.first,
                     onClick = { tab = item.first },
-                    enabled = !gaming.running || item.first == "🎮 GAMING",
+                    enabled = (!gaming.running || item.first == "🎮 GAMING") && (!isStreaming || item.first != "ALERTAS"),
                     shape = RoundedCornerShape(14.dp),
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = StreamPurple,
@@ -394,6 +399,7 @@ private fun StudioScreen() {
         Column(if (tab == "🎮 GAMING") Modifier.fillMaxSize()
             else Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
         when (tab) {
+            "ALERTAS" -> AlertsStudio(prefs) { tab = "🎮 GAMING" }
             "EN VIVO" -> LivePanel(
                 destination1, { destination1 = it },
                 destination2, { destination2 = it },
@@ -415,16 +421,22 @@ private fun StudioScreen() {
                     val selected = presets.first { it.name == quality }
                     try {
                         val initial = initialRate(selected.bitrate, urls.size == 2)
-                        if (!multi.prepareVideo(selected.width, selected.height, initial) || !multi.prepareAudio()) {
+                        if (!multi.prepareVideo(selected.width, selected.height, initial) || !multi.prepareAudio(128_000, 44_100, true)) {
                             status = "No se pudo preparar la cámara"
                             return@LivePanel
                         }
+                        val options = alertOptions(prefs)
+                        multi.setCustomAudioEffect(cameraMixer)
+                        cameraMixer.muteOriginal = muted
+                        multi.enableAudio()
+                        cameraAlerts = Audience.begin(context, options, cameraMixer, multi.getGlInterface())
                         cameraOutputs.begin(urls, selected.bitrate, true, false,
                             client = { multi.getStreamClient(MultiType.RTMP, it) },
                             setRate = { multi.setVideoBitrateOnFly(it) },
                             requestFrame = { multi.requestKeyFrame() },
                             stopOne = { index -> runCatching { multi.stopStream(MultiType.RTMP, index) } },
                             report = { state ->
+                                cameraAlerts?.connection(state.live)
                                 if (!state.running) endCamera(state.status)
                                 else {
                                     status = state.status
@@ -442,8 +454,8 @@ private fun StudioScreen() {
                     endCamera("Transmisión detenida")
                 },
                 onMute = {
-                    if (muted) camera?.enableAudio() else camera?.disableAudio()
                     muted = !muted
+                    cameraMixer.muteOriginal = muted
                 },
                 onSwitch = { camera?.switchCamera() },
                 onRecord = {
@@ -663,6 +675,7 @@ private fun LivePanel(
     onSwitch: () -> Unit, onRecord: () -> Unit
 ) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
+        if (isStreaming) LiveAlerts()
         Text("Transmisión", style = MaterialTheme.typography.headlineSmall, color = Color(0xFF1D1A22))
         Text(
             if (isStreaming) "Mantén esta pantalla abierta mientras transmites con la cámara."
@@ -798,6 +811,7 @@ private fun GamingPanel(
                         color = Color(0xFFE7E4FF), style = MaterialTheme.typography.bodyMedium)
                 }
             }
+            if (running) LiveAlerts()
             if (!running) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(false, true).forEach { two ->
@@ -868,7 +882,7 @@ private fun GamingPanel(
 }
 
 @Composable
-private fun StudioToggle(title: String, checked: Boolean, enabled: Boolean, change: (Boolean) -> Unit) {
+internal fun StudioToggle(title: String, checked: Boolean, enabled: Boolean, change: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
         Switch(checked = checked, onCheckedChange = change, enabled = enabled)
