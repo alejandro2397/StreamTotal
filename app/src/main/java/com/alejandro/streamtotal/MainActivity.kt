@@ -30,7 +30,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import com.pedro.common.ConnectChecker
 import com.pedro.library.multiple.MultiCamera2
 import com.pedro.library.multiple.MultiType
 import com.pedro.library.view.OpenGlView
@@ -90,14 +89,10 @@ private fun PermissionScreen(onRequest: () -> Unit) {
         contentAlignment = Alignment.Center
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(28.dp),
+            modifier = Modifier.fillMaxWidth().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(28.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Surface(modifier = Modifier.size(82.dp), shape = RoundedCornerShape(26.dp), color = StreamPurple) {
-                Box(contentAlignment = Alignment.Center) {
-                    Text("S", color = Color.White, style = MaterialTheme.typography.displaySmall)
-                }
-            }
+            StudioBrand(82)
             Spacer(Modifier.height(20.dp))
             Text("StreamTotal", style = MaterialTheme.typography.headlineMedium, color = Color(0xFF19171F))
             Spacer(Modifier.height(6.dp))
@@ -176,7 +171,7 @@ private fun StudioScreen() {
     var streamKey2 by remember { mutableStateOf(prefs.getString("streamKey2", "") ?: "") }
     var title by remember { mutableStateOf(prefs.getString("title", "Mi transmisión") ?: "Mi transmisión") }
     var quality by remember { mutableStateOf(prefs.getString("quality", "720p") ?: "720p") }
-    var tab by remember { mutableStateOf(if (ScreenStreamService.state.value.running) "🎮 GAMING" else "EN VIVO") }
+    var tab by remember { mutableStateOf("🎮 GAMING") }
     var socialSlot by remember { mutableIntStateOf(1) }
     var socialNetwork by remember { mutableStateOf(prefs.getString("socialNetwork1", "YouTube") ?: "YouTube") }
     var status by remember { mutableStateOf("Listo para transmitir") }
@@ -186,45 +181,36 @@ private fun StudioScreen() {
     var elapsed by remember { mutableLongStateOf(0L) }
     var startedAt by remember { mutableLongStateOf(0L) }
     var bitrateText by remember { mutableStateOf("—") }
-    var gamingServer by remember { mutableStateOf(prefs.getString("gamingServer", "") ?: "") }
-    var gamingKey by remember { mutableStateOf(prefs.getString("gamingKey", "") ?: "") }
+    var gamingServer by remember { mutableStateOf(prefs.getString("gamingServer", socialPresets.first().server).orEmpty()) }
+    var gamingKey by remember { mutableStateOf(prefs.getString("gamingKey", "").orEmpty()) }
+    var secondServer by remember { mutableStateOf(prefs.getString("gamingSecondServer", "").orEmpty()) }
+    var secondKey by remember { mutableStateOf(prefs.getString("gamingSecondKey", "").orEmpty()) }
     val gaming by ScreenStreamService.state.collectAsState()
     var gamingNotice by remember { mutableStateOf<String?>(null) }
     var gamingElapsed by remember(gaming.startedAt) { mutableLongStateOf(0L) }
-    var gamingScene by remember { mutableStateOf("Gameplay") }
-    var gamingQuality by remember { mutableStateOf(prefs.getString("gamingQuality", "720p") ?: "720p") }
+    var gamingQuality by remember { mutableStateOf(prefs.getString("gamingQuality", "480p") ?: "480p") }
     var gamingAudio by remember { mutableStateOf(prefs.getBoolean("gamingAudio", true)) }
     var gamingMic by remember { mutableStateOf(prefs.getBoolean("gamingMic", true)) }
-    var gamingLowLatency by remember { mutableStateOf(prefs.getBoolean("gamingLowLatency", true)) }
-    var gamingAutoOpen by remember { mutableStateOf(prefs.getBoolean("gamingAutoOpen", true)) }
-    var gamingChatOverlay by remember { mutableStateOf(prefs.getBoolean("gamingChatOverlay", false)) }
     var gamingAutoReconnect by remember { mutableStateOf(prefs.getBoolean("gamingAutoReconnect", true)) }
-    var gamingShowStats by remember { mutableStateOf(prefs.getBoolean("gamingShowStats", true)) }
-    var gamingAutoScene by remember { mutableStateOf(prefs.getBoolean("gamingAutoScene", false)) }
-    var gamingPerformance by remember { mutableStateOf(prefs.getBoolean("gamingPerformance", true)) }
-    var gamingPreset by remember { mutableStateOf(prefs.getString("gamingPreset", "Free Fire") ?: "Free Fire") }
-    var multiDestinations by remember { mutableStateOf(prefs.getBoolean("multiDestinations", false)) }
-    var destinationCount by remember { mutableIntStateOf(prefs.getInt("destinationCount", 1)) }
-    var connectedEmail by remember { mutableStateOf(prefs.getBoolean("connectedEmail", false)) }
-    var connectedFacebook by remember { mutableStateOf(prefs.getBoolean("connectedFacebook", false)) }
-    var connectedTikTok by remember { mutableStateOf(prefs.getBoolean("connectedTikTok", false)) }
-    var connectedYouTube by remember { mutableStateOf(prefs.getBoolean("connectedYouTube", false)) }
-    var connectedTwitch by remember { mutableStateOf(prefs.getBoolean("connectedTwitch", false)) }
-    var connectedKick by remember { mutableStateOf(prefs.getBoolean("connectedKick", false)) }
+    // Only enable dual publishing after an explicit choice in the functional two-output UI.
+    var multiDestinations by remember { mutableStateOf(prefs.getBoolean("gamingDual", false)) }
+    fun targets() = streamTargets(buildRtmpEndpoint(gamingServer, gamingKey),
+        if (multiDestinations) buildRtmpEndpoint(secondServer, secondKey) else "", multiDestinations)
     var requestGamingProjection by remember { mutableStateOf(false) }
 
     val gamingProjectionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        val gamingUrl = buildRtmpEndpoint(gamingServer, gamingKey)
+        val urls = targets()
         if (!captureGranted(result.resultCode, result.data != null)) {
             gamingNotice = "Captura cancelada. Autoriza compartir la pantalla para transmitir."
-        } else if (gamingUrl.isBlank()) {
+        } else if (urls.isEmpty()) {
             gamingNotice = "Revisa el servidor y escribe la clave en su campo separado"
         } else {
             val intent = Intent(context, ScreenStreamService::class.java).apply {
                 action = ScreenStreamService.ACTION_START
                 putExtra(ScreenStreamService.EXTRA_RESULT_CODE, result.resultCode)
                 putExtra(ScreenStreamService.EXTRA_DATA, result.data)
-                putExtra(ScreenStreamService.EXTRA_URL, gamingUrl)
+                putExtra(ScreenStreamService.EXTRA_URL, urls.first())
+                urls.getOrNull(1)?.let { putExtra(ScreenStreamService.EXTRA_SECOND, it) }
                 putExtra(ScreenStreamService.EXTRA_INTERNAL_AUDIO, gamingAudio)
                 putExtra(ScreenStreamService.EXTRA_QUALITY, gamingQuality)
                 putExtra(ScreenStreamService.EXTRA_MIC, gamingMic)
@@ -263,8 +249,9 @@ private fun StudioScreen() {
         }
     }
 
-    LaunchedEffect(isStreaming) {
-        while (isStreaming) {
+    LaunchedEffect(startedAt) {
+        elapsed = 0L
+        while (startedAt > 0L) {
             elapsed = (SystemClock.elapsedRealtime() - startedAt) / 1000L
             delay(1000)
         }
@@ -281,51 +268,31 @@ private fun StudioScreen() {
             .apply()
     }
 
-    val checker1 = remember {
-        object : ConnectChecker {
-            override fun onConnectionStarted(url: String) { status = "Conectando destino 1…" }
-            override fun onConnectionSuccess() {
-                status = "🔴 EN VIVO"
-                isStreaming = true
-                if (startedAt == 0L) startedAt = SystemClock.elapsedRealtime()
+    val cameraOutputs = remember { RtmpOutputs() }
+    fun endCamera(message: String) {
+        cameraOutputs.clear()
+        camera?.let { cam ->
+            if (cam.isRecording) runCatching { cam.stopRecord() }
+            if (cam.isStreaming) {
+                repeat(2) { i -> runCatching { cam.stopStream(MultiType.RTMP, i) } }
+                if (cam.isStreaming) runCatching { cam.stopStream() }
             }
-            override fun onConnectionFailed(reason: String) { status = "Destino 1: error de conexión"; isStreaming = false }
-            override fun onNewBitrate(bitrate: Long) {
-                bitrateText = String.format(Locale.US, "%.1f Mbps", bitrate / 1_000_000.0)
-            }
-            override fun onDisconnect() {
-                if (destination2.isBlank()) {
-                    status = "Desconectado"
-                    isStreaming = false
-                }
-            }
-            override fun onAuthError() { status = "Destino 1: error de autenticación"; isStreaming = false }
-            override fun onAuthSuccess() {}
         }
+        isStreaming = false
+        isRecording = false
+        startedAt = 0L
+        bitrateText = "—"
+        status = message
     }
-
-    val checker2 = remember {
-        object : ConnectChecker {
-            override fun onConnectionStarted(url: String) { status = "Conectando destino 2…" }
-            override fun onConnectionSuccess() { status = "🔴 EN VIVO · 2 destinos"; isStreaming = true }
-            override fun onConnectionFailed(reason: String) { status = "Destino 2: no conectado" }
-            override fun onNewBitrate(bitrate: Long) {}
-            override fun onDisconnect() {}
-            override fun onAuthError() { status = "Destino 2: error de autenticación" }
-            override fun onAuthSuccess() {}
-        }
-    }
-
     DisposableEffect(Unit) {
         onDispose {
-            camera?.stopStream(MultiType.RTMP, 0)
-            camera?.stopStream(MultiType.RTMP, 1)
-            if (camera?.isRecording == true) camera?.stopRecord()
+            endCamera("Transmisión detenida")
             camera?.stopPreview()
         }
     }
 
-    Column(Modifier.fillMaxSize().background(Color(0xFFF7F7FA))) {
+
+    Column(Modifier.fillMaxSize().background(Color(0xFFF4F5FA)).safeDrawingPadding().imePadding()) {
         Surface(
             modifier = Modifier.fillMaxWidth(),
             color = Color.White,
@@ -335,31 +302,27 @@ private fun StudioScreen() {
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = if (compactUi()) 10.dp else 14.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Surface(modifier = Modifier.size(44.dp), shape = RoundedCornerShape(14.dp), color = StreamPurple) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Text("S", color = Color.White, style = MaterialTheme.typography.titleLarge)
-                    }
-                }
+                StudioBrand(44)
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text("StreamTotal", style = MaterialTheme.typography.titleLarge, color = Color(0xFF19171F))
                     Text(
-                        if (gaming.running) gaming.status else if (isStreaming) "Transmitiendo ahora" else "Tu centro de creación",
+                        if (gaming.running) "Pantalla compartida" else if (isStreaming) status else if (tab == "🎮 GAMING") "Estudio de pantalla" else "Estudio de cámara",
                         style = MaterialTheme.typography.bodySmall,
-                        color = if (isStreaming || gaming.live) StreamDanger else Color(0xFF77727F)
+                        color = if (startedAt > 0L || gaming.live) StreamDanger else Color(0xFF77727F)
                     )
                 }
                 Surface(
                     shape = RoundedCornerShape(50),
-                    color = if (isStreaming) Color(0xFFFFE8EC) else Color(0xFFF0EDF5)
+                    color = if (startedAt > 0L || gaming.live) Color(0xFFFFE8EC) else Color(0xFFF0EDF5)
                 ) {
                     Row(Modifier.padding(horizontal = 11.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(if (isStreaming || gaming.live) "●" else "○", color = if (isStreaming || gaming.live) StreamDanger else Color(0xFF8B8594))
+                        Text(if (startedAt > 0L || gaming.live) "●" else "○", color = if (startedAt > 0L || gaming.live) StreamDanger else Color(0xFF8B8594))
                         Spacer(Modifier.width(5.dp))
                         Text(
                             if (gaming.running) formatTime(gamingElapsed) else if (isStreaming) formatTime(elapsed) else "LISTO",
                             style = MaterialTheme.typography.labelMedium,
-                            color = if (isStreaming || gaming.live) StreamDanger else Color(0xFF66616E)
+                            color = if (startedAt > 0L || gaming.live) StreamDanger else Color(0xFF66616E)
                         )
                     }
                 }
@@ -378,7 +341,7 @@ private fun StudioScreen() {
                     OpenGlView(ctx).also { view ->
                         val multi = MultiCamera2(
                             view,
-                            arrayOf(checker1, checker2),
+                            arrayOf(cameraOutputs.checker(0), cameraOutputs.checker(1)),
                             null, null, null
                         )
                         camera = multi
@@ -391,8 +354,7 @@ private fun StudioScreen() {
                             }
                             override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
                             override fun surfaceDestroyed(holder: SurfaceHolder) {
-                                multi.stopStream(MultiType.RTMP, 0)
-                                multi.stopStream(MultiType.RTMP, 1)
+                                if (camera === multi) endCamera("Cámara detenida")
                                 multi.stopPreview()
                             }
                         })
@@ -407,30 +369,30 @@ private fun StudioScreen() {
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             listOf(
-                "EN VIVO" to "▶",
-                "🌐 REDES" to "●",
-                "🎮 GAMING" to "⚡",
-                "ESCENAS" to "◆",
-                "AJUSTES" to "⚙"
+                "🎮 GAMING" to "Gaming",
+                "EN VIVO" to "Cámara",
+                "🌐 REDES" to "Redes",
+                "ESCENAS" to "Escenas",
+                "AJUSTES" to "Ajustes"
             ).forEach { item ->
                 FilterChip(
                     selected = tab == item.first,
                     onClick = { tab = item.first },
+                    enabled = !gaming.running || item.first == "🎮 GAMING",
                     shape = RoundedCornerShape(14.dp),
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = StreamPurple,
                         selectedLabelColor = Color.White,
                         containerColor = Color.White
                     ),
-                    label = { Text(item.second + "  " + item.first.removePrefix("🌐 ").removePrefix("🎮 ")) }
+                    label = { Text(item.second) }
                 )
             }
         }
 
-        Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-                .padding(bottom = 24.dp)
-        ) {
+        key(tab) {
+        Column(if (tab == "🎮 GAMING") Modifier.fillMaxSize()
+            else Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
         when (tab) {
             "EN VIVO" -> LivePanel(
                 destination1, { destination1 = it },
@@ -442,35 +404,42 @@ private fun StudioScreen() {
                         android.widget.Toast.makeText(context, "Primero detén Gaming", android.widget.Toast.LENGTH_SHORT).show()
                         return@LivePanel
                     }
-                    saveSettings()
-                    val url1 = buildRtmpEndpoint(destination1, streamKey1)
-                    val url2 = buildRtmpEndpoint(destination2, streamKey2)
+                    val urls = streamTargets(buildRtmpEndpoint(destination1, streamKey1),
+                        buildRtmpEndpoint(destination2, streamKey2), destination2.isNotBlank())
                     val multi = camera
-                    if (url1.isEmpty() || multi == null) {
-                        status = "Introduce el destino RTMP principal"
+                    if (urls.isEmpty() || multi == null) {
+                        status = "Revisa servidores y claves en Redes"
                         return@LivePanel
                     }
+                    saveSettings()
                     val selected = presets.first { it.name == quality }
-                    val ready = multi.prepareVideo(selected.width, selected.height, selected.bitrate) &&
-                        multi.prepareAudio()
-                    if (!ready) {
-                        status = "No se pudo preparar el encoder"
-                        return@LivePanel
+                    try {
+                        val initial = initialRate(selected.bitrate, urls.size == 2)
+                        if (!multi.prepareVideo(selected.width, selected.height, initial) || !multi.prepareAudio()) {
+                            status = "No se pudo preparar la cámara"
+                            return@LivePanel
+                        }
+                        cameraOutputs.begin(urls, selected.bitrate, true, false,
+                            client = { multi.getStreamClient(MultiType.RTMP, it) },
+                            setRate = { multi.setVideoBitrateOnFly(it) },
+                            requestFrame = { multi.requestKeyFrame() },
+                            stopOne = { index -> runCatching { multi.stopStream(MultiType.RTMP, index) } },
+                            report = { state ->
+                                if (!state.running) endCamera(state.status)
+                                else {
+                                    status = state.status
+                                    isStreaming = true
+                                    startedAt = state.startedAt
+                                    bitrateText = state.rateText
+                                }
+                            })
+                        urls.forEachIndexed { i, url -> multi.startStream(MultiType.RTMP, i, url) }
+                    } catch (_: Exception) {
+                        endCamera("No se pudo iniciar la cámara. Prueba 480p")
                     }
-                    startedAt = SystemClock.elapsedRealtime()
-                    elapsed = 0
-                    status = "Conectando…"
-                    multi.startStream(MultiType.RTMP, 0, url1)
-                    if (url2.isNotEmpty()) multi.startStream(MultiType.RTMP, 1, url2)
                 },
                 onStop = {
-                    camera?.stopStream(MultiType.RTMP, 0)
-                    if (destination2.isNotBlank()) camera?.stopStream(MultiType.RTMP, 1)
-                    if (camera?.isRecording == true) camera?.stopRecord()
-                    isStreaming = false
-                    isRecording = false
-                    startedAt = 0L
-                    status = "Transmisión detenida"
+                    endCamera("Transmisión detenida")
                 },
                 onMute = {
                     if (muted) camera?.enableAudio() else camera?.disableAudio()
@@ -499,12 +468,23 @@ private fun StudioScreen() {
                 destination2 = destination2,
                 socialSlot = socialSlot,
                 selectedNetwork = socialNetwork,
-                onSlot = { socialSlot = it },
+                streamKey = if (socialSlot == 1) streamKey1 else streamKey2,
+                onSlot = {
+                    socialSlot = it
+                    socialNetwork = prefs.getString("socialNetwork$it", if (it == 1) "YouTube" else "TikTok").orEmpty()
+                },
                 onNetwork = { network ->
                     socialNetwork = network
                     prefs.edit().putString("socialNetwork$socialSlot", network).apply()
                     val preset = socialPresets.first { it.name == network }
-                    if (socialSlot == 1) destination1 = preset.server else destination2 = preset.server
+                    if (socialSlot == 1) {
+                        if (destination1 != preset.server) streamKey1 = ""
+                        destination1 = preset.server
+                    } else {
+                        if (destination2 != preset.server) streamKey2 = ""
+                        destination2 = preset.server
+                    }
+                    saveSettings()
                 },
                 onServer = { value ->
                     if (socialSlot == 1) destination1 = value else destination2 = value
@@ -530,50 +510,41 @@ private fun StudioScreen() {
                 status = if (gaming.running) gaming.status else gamingNotice ?: gaming.status,
                 bitrate = gaming.rateText,
                 elapsed = gamingElapsed,
-                scene = gamingScene,
-                onScene = { gamingScene = it },
+                outputs = gaming.outputs,
                 server = gamingServer,
-                onServer = { gamingServer = it; prefs.edit().putString("gamingServer", it).apply() },
+                onServer = { gamingNotice = "Listo para gaming"; gamingServer = it; prefs.edit().putString("gamingServer", it).apply() },
                 streamKey = gamingKey,
-                onStreamKey = { gamingKey = it; prefs.edit().putString("gamingKey", it).apply() },
+                onStreamKey = { gamingNotice = "Listo para gaming"; gamingKey = it; prefs.edit().putString("gamingKey", it).apply() },
                 quality = gamingQuality,
                 audioEnabled = gamingAudio,
                 onQuality = { gamingQuality = it; prefs.edit().putString("gamingQuality", it).apply() },
                 onAudio = { gamingAudio = it; prefs.edit().putBoolean("gamingAudio", it).apply() },
                 micEnabled = gamingMic,
                 onMic = { gamingMic = it; prefs.edit().putBoolean("gamingMic", it).apply() },
-                lowLatency = gamingLowLatency,
-                onLowLatency = { gamingLowLatency = it; prefs.edit().putBoolean("gamingLowLatency", it).apply() },
-                autoOpenGame = gamingAutoOpen,
-                onAutoOpenGame = { gamingAutoOpen = it; prefs.edit().putBoolean("gamingAutoOpen", it).apply() },
-                chatOverlay = gamingChatOverlay,
-                onChatOverlay = { gamingChatOverlay = it; prefs.edit().putBoolean("gamingChatOverlay", it).apply() },
                 autoReconnect = gamingAutoReconnect,
                 onAutoReconnect = { gamingAutoReconnect = it; prefs.edit().putBoolean("gamingAutoReconnect", it).apply() },
-                showStats = gamingShowStats,
-                onShowStats = { gamingShowStats = it; prefs.edit().putBoolean("gamingShowStats", it).apply() },
-                autoScene = gamingAutoScene,
-                onAutoScene = { gamingAutoScene = it; prefs.edit().putBoolean("gamingAutoScene", it).apply() },
-                performanceMode = gamingPerformance,
-                onPerformanceMode = { gamingPerformance = it; prefs.edit().putBoolean("gamingPerformance", it).apply() },
-                preset = gamingPreset,
-                onPreset = { gamingPreset = it; prefs.edit().putString("gamingPreset", it).apply() },
                 multiDestinations = multiDestinations,
-                onMultiDestinations = { multiDestinations = it; prefs.edit().putBoolean("multiDestinations", it).apply() },
-                destinationCount = destinationCount,
-                onDestinationCount = { destinationCount = it.coerceIn(1, 4); prefs.edit().putInt("destinationCount", destinationCount).apply() },
+                onMultiDestinations = { enabled ->
+                    multiDestinations = enabled
+                    gamingNotice = null
+                    prefs.edit().putBoolean("gamingDual", enabled).apply()
+                    if (enabled) {
+                        gamingQuality = "480p"
+                        gamingAutoReconnect = true
+                        prefs.edit().putString("gamingQuality", gamingQuality)
+                            .putBoolean("gamingAutoReconnect", true).apply()
+                    }
+                },
+                secondServer = secondServer,
+                secondKey = secondKey,
+                onSecondServer = { gamingNotice = "Listo para gaming"; secondServer = it; prefs.edit().putString("gamingSecondServer", it).apply() },
+                onSecondKey = { gamingNotice = "Listo para gaming"; secondKey = it; prefs.edit().putString("gamingSecondKey", it).apply() },
                 onStart = {
                     if (isStreaming || isRecording) {
                         gamingNotice = "Primero detén la transmisión o grabación de cámara"
-                    } else if (buildRtmpEndpoint(gamingServer, gamingKey).isBlank()) {
-                        gamingNotice = "Revisa el servidor RTMP y la clave por separado"
-                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(context)) {
-                        gamingNotice = "Activa Permitir mostrar sobre otras apps"
-                        val overlayIntent = Intent(
-                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                            Uri.parse("package:" + context.packageName)
-                        )
-                        context.startActivity(overlayIntent)
+                    } else if (targets().isEmpty()) {
+                        gamingNotice = if (multiDestinations) "Revisa las dos URL y claves. Usa destinos distintos."
+                            else "Revisa el servidor RTMP y la clave por separado"
                     } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                         ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
                     ) {
@@ -595,6 +566,7 @@ private fun StudioScreen() {
                 onBitrateDown = { camera?.setVideoBitrateOnFly(1_500_000) },
                 onBitrateUp = { camera?.setVideoBitrateOnFly(5_000_000) }
             )
+        }
         }
         }
     }
@@ -621,6 +593,7 @@ private fun SocialNetworksPanel(
     destination2: String,
     socialSlot: Int,
     selectedNetwork: String,
+    streamKey: String,
     onSlot: (Int) -> Unit,
     onNetwork: (String) -> Unit,
     onServer: (String) -> Unit,
@@ -629,11 +602,10 @@ private fun SocialNetworksPanel(
 ) {
     val currentUrl = if (socialSlot == 1) destination1 else destination2
     val preset = socialPresets.firstOrNull { it.name == selectedNetwork } ?: socialPresets.last()
-    var streamKey by remember(selectedNetwork, socialSlot) { mutableStateOf("") }
 
     Column(Modifier.fillMaxWidth().padding(14.dp)) {
         Text("Redes sociales", style = MaterialTheme.typography.titleLarge)
-        Text("Configura hasta 2 destinos RTMP y transmite a dos plataformas a la vez.", color = Color.Gray)
+        Text("Destinos para la cámara. Para compartir pantalla, configura los destinos en Gaming.", color = Color.Gray)
         Spacer(Modifier.height(12.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(socialSlot == 1, { onSlot(1) }, label = { Text("Destino 1") })
@@ -659,9 +631,10 @@ private fun SocialNetworksPanel(
         Spacer(Modifier.height(8.dp))
         OutlinedTextField(
             value = streamKey,
-            onValueChange = { streamKey = it; onKey(it) },
+            onValueChange = onKey,
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
+            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
             label = { Text("Clave de transmisión") }
         )
         Spacer(Modifier.height(12.dp))
@@ -692,7 +665,7 @@ private fun LivePanel(
     Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
         Text("Transmisión", style = MaterialTheme.typography.headlineSmall, color = Color(0xFF1D1A22))
         Text(
-            if (isStreaming) "Estás en vivo. Puedes controlar la emisión desde la burbuja."
+            if (isStreaming) "Mantén esta pantalla abierta mientras transmites con la cámara."
             else "Configura tu destino y empieza en un toque.",
             style = MaterialTheme.typography.bodySmall,
             color = Color(0xFF77727F)
@@ -742,8 +715,7 @@ private fun GamingPanel(
     status: String,
     bitrate: String,
     elapsed: Long,
-    scene: String,
-    onScene: (String) -> Unit,
+    outputs: List<OutputState>,
     server: String,
     onServer: (String) -> Unit,
     streamKey: String,
@@ -752,229 +724,193 @@ private fun GamingPanel(
     audioEnabled: Boolean,
     micEnabled: Boolean,
     onMic: (Boolean) -> Unit,
-    lowLatency: Boolean,
-    onLowLatency: (Boolean) -> Unit,
-    autoOpenGame: Boolean,
-    onAutoOpenGame: (Boolean) -> Unit,
-    chatOverlay: Boolean,
-    onChatOverlay: (Boolean) -> Unit,
     autoReconnect: Boolean,
     onAutoReconnect: (Boolean) -> Unit,
-    showStats: Boolean,
-    onShowStats: (Boolean) -> Unit,
-    autoScene: Boolean,
-    onAutoScene: (Boolean) -> Unit,
-    performanceMode: Boolean,
-    onPerformanceMode: (Boolean) -> Unit,
-    preset: String,
-    onPreset: (String) -> Unit,
     multiDestinations: Boolean,
     onMultiDestinations: (Boolean) -> Unit,
-    destinationCount: Int,
-    onDestinationCount: (Int) -> Unit,
+    secondServer: String,
+    secondKey: String,
+    onSecondServer: (String) -> Unit,
+    onSecondKey: (String) -> Unit,
     onQuality: (String) -> Unit,
     onAudio: (Boolean) -> Unit,
     onStart: () -> Unit,
     onStop: () -> Unit
 ) {
-    val targetBitrate = when (quality) {
-        "480p" -> "2.0 Mbps"
-        "1080p" -> "5.5 Mbps"
-        else -> "3.5 Mbps"
+    val context = LocalContext.current
+    val dual = multiDestinations
+    val firstValid = buildRtmpEndpoint(server, streamKey).isNotBlank()
+    val secondValid = buildRtmpEndpoint(secondServer, secondKey).isNotBlank()
+    val duplicate = dual && firstValid && buildRtmpEndpoint(server, streamKey) == buildRtmpEndpoint(secondServer, secondKey)
+    val ready = firstValid && (!dual || secondValid) && !duplicate
+    val scroll = rememberScrollState()
+    var confirmStop by remember { mutableStateOf(false) }
+    LaunchedEffect(running, status.takeIf { !running }) {
+        if (running || status.startsWith("Revisa")) scroll.scrollTo(0)
+        if (!running) confirmStop = false
+    }
+    if (confirmStop && running) {
+        AlertDialog(onDismissRequest = { confirmStop = false },
+            title = { Text("¿Terminar la transmisión?") },
+            text = { Text(if (dual) "Se detendrán los dos destinos." else "Se detendrá la captura de pantalla.") },
+            confirmButton = { TextButton(onClick = { confirmStop = false; onStop() }) { Text("Terminar", color = StreamDanger) } },
+            dismissButton = { TextButton(onClick = { confirmStop = false }) { Text("Continuar") } })
     }
 
-    Column(Modifier.fillMaxWidth().padding(14.dp)) {
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(22.dp),
-            color = Color(0xFF171321)
-        ) {
-            Column(Modifier.padding(16.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("🎮 GAMING STUDIO", color = Color.White, style = MaterialTheme.typography.headlineSmall)
-                        Text(
-                            status,
-                            color = if (live) StreamSuccess else Color(0xFFD0CBD8)
-                        )
+    Column(Modifier.fillMaxSize()) {
+        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll).padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Surface(shape = RoundedCornerShape(24.dp), color = Color(0xFF140E36)) {
+                Column(Modifier.fillMaxWidth().background(androidx.compose.ui.graphics.Brush.linearGradient(
+                    listOf(Color(0xFF140E36), Color(0xFF332064), Color(0xFF19244B)))).padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (live) "●  EN VIVO" else if (running) "CONECTANDO" else "CAPTURA DE PANTALLA",
+                            color = if (live) Color(0xFF5FF0C3) else Color(0xFFBCBCFF),
+                            style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+                        Text(formatTime(elapsed), color = Color.White, style = MaterialTheme.typography.titleMedium)
                     }
-                    Text(formatTime(elapsed), color = Color.White, style = MaterialTheme.typography.titleMedium)
+                    if (running && outputs.isNotEmpty()) {
+                        outputs.forEach { out ->
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text(out.label, style = MaterialTheme.typography.titleMedium, color = Color.White, modifier = Modifier.weight(1f))
+                                Text(out.detail, color = when {
+                                    out.ended -> Color(0xFFFFBDAB)
+                                    out.rate > 0 -> Color(0xFF65F4D0)
+                                    else -> Color(0xFFFFDF98)
+                                }, style = MaterialTheme.typography.bodyMedium)
+                            }
+                        }
+                    } else {
+                        val hint = when {
+                            running -> status
+                            status != "Listo para gaming" -> status
+                            !firstValid -> "Agrega la clave del primer destino"
+                            dual && !secondValid -> "Completa el segundo destino"
+                            duplicate -> "Usa dos destinos diferentes"
+                            dual -> "Dos destinos configurados"
+                            else -> "Destino configurado"
+                        }
+                        Text(hint, style = MaterialTheme.typography.titleMedium, color = Color.White)
+                    }
+                    HorizontalDivider(color = Color.White.copy(alpha = .18f))
+                    Text("$quality  ·  30 fps  ·  " + if (running) "Subida total $bitrate" else "Video adaptable",
+                        color = Color(0xFFE7E4FF), style = MaterialTheme.typography.bodyMedium)
                 }
-                Spacer(Modifier.height(14.dp))
-                if (showStats) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        GamingStatCard("FPS", "30", "objetivo", Modifier.weight(1f))
-                        GamingStatCard("BITRATE", bitrate, if (bitrate == "—") "objetivo $targetBitrate" else "actual", Modifier.weight(1f))
-                        GamingStatCard("CALIDAD", quality, targetBitrate, Modifier.weight(1f))
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp),
-                        color = if (live) Color(0xFF183B2E) else Color(0xFF27222F)
-                    ) {
-                        Row(Modifier.padding(horizontal = 12.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(when {
-                                live -> "● EN VIVO"
-                                running -> "○ EN ESPERA"
-                                else -> "○ INACTIVO"
-                            }, color = if (live) StreamSuccess else Color(0xFFBEB7C8), style = MaterialTheme.typography.labelLarge)
-                            Spacer(Modifier.width(12.dp))
-                            Text("Latencia " + if (lowLatency) "baja" else "normal", color = Color.White, style = MaterialTheme.typography.labelMedium)
-                            Spacer(Modifier.weight(1f))
-                            Text(if (autoReconnect) "↻ Auto-reconexión" else "— Reconexión manual", color = Color(0xFFD0CBD8), style = MaterialTheme.typography.labelSmall)
+            }
+            if (!running) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(false, true).forEach { two ->
+                        val selected = dual == two
+                        Surface(onClick = { if (!selected) onMultiDestinations(two) },
+                            modifier = Modifier.weight(1f), shape = RoundedCornerShape(16.dp),
+                            color = if (selected) StreamPurple else Color.White) {
+                            Column(Modifier.padding(14.dp)) {
+                                Text(if (two) "Dos destinos" else "Un destino",
+                                    color = if (selected) Color.White else Color(0xFF211934), style = MaterialTheme.typography.titleSmall)
+                                Text(if (two) "YouTube + TikTok" else "Menor consumo",
+                                    style = MaterialTheme.typography.bodySmall, color = if (selected) Color(0xFFECE6FF) else Color.DarkGray)
+                            }
                         }
                     }
                 }
+                DestinationEditor(0, server, streamKey, onServer, onStreamKey)
+                if (dual) DestinationEditor(1, secondServer, secondKey, onSecondServer, onSecondKey)
             }
-        }
-
-        Spacer(Modifier.height(12.dp))
-
-        Text("Escena rápida", style = MaterialTheme.typography.titleMedium)
-        Spacer(Modifier.height(7.dp))
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("Inicio", "Gameplay", "Pausa", "Final").forEach { item ->
-                FilterChip(
-                    selected = scene == item,
-                    onClick = { onScene(item) },
-                    label = { Text(if (scene == item) "● $item" else item) }
-                )
-            }
-        }
-
-        Spacer(Modifier.height(12.dp))
-
-        OutlinedTextField(
-            value = server,
-            onValueChange = onServer,
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-            label = { Text("Servidor RTMP") },
-            placeholder = { Text("rtmps://servidor:443/app") },
-            enabled = !running
-        )
-        Spacer(Modifier.height(8.dp))
-        OutlinedTextField(
-            value = streamKey,
-            onValueChange = onStreamKey,
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-            label = { Text("Clave de transmisión") },
-            placeholder = { Text("sk_...") },
-            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
-            enabled = !running
-        )
-        Spacer(Modifier.height(6.dp))
-        Text(
-            "StreamTotal unirá automáticamente servidor + clave al iniciar Gaming.",
-            style = MaterialTheme.typography.bodySmall,
-            color = Color.Gray
-        )
-
-        Spacer(Modifier.height(10.dp))
-        Text("Preset de transmisión", style = MaterialTheme.typography.titleMedium)
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("Free Fire", "YouTube", "Facebook", "TikTok").forEach { p ->
-                FilterChip(selected = preset == p, onClick = { onPreset(p) }, label = { Text(p) })
-            }
-        }
-        Spacer(Modifier.height(10.dp))
-        Spacer(Modifier.height(10.dp))
-        Text("Centro Multistream", style = MaterialTheme.typography.titleMedium)
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            AssistChip(onClick = { if (!running) onMultiDestinations(!multiDestinations) }, label = { Text(if (multiDestinations) "🌐 Multistream ON" else "🌐 Un destino") })
-            if (multiDestinations) {
-                (1..4).forEach { n ->
-                    FilterChip(selected = destinationCount == n, onClick = { if (!running) onDestinationCount(n) }, label = { Text("$n destinos") })
+            Surface(Modifier.fillMaxWidth(), color = Color.White, shape = RoundedCornerShape(20.dp)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Calidad y sonido", style = MaterialTheme.typography.titleMedium)
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("480p", "720p", "1080p").forEach { q ->
+                            FilterChip(selected = quality == q, enabled = !running,
+                                onClick = { onQuality(q) }, label = { Text(q) })
+                        }
+                    }
+                    Text(if (dual) "Prueba 480p primero. Ambas plataformas comparten el video y cada una usa tu conexión de subida."
+                        else "El video se ajusta si baja tu velocidad de subida.", style = MaterialTheme.typography.bodySmall, color = Color.DarkGray)
+                    StudioToggle("Micrófono", micEnabled, !running, onMic)
+                    if (Build.VERSION.SDK_INT >= 29) StudioToggle("Audio del juego", audioEnabled, !running, onAudio)
+                    StudioToggle("Reconexión automática", autoReconnect, !running, onAutoReconnect)
+                    if (!running && !Settings.canDrawOverlays(context)) {
+                        TextButton(onClick = {
+                            runCatching {
+                                context.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                    Uri.parse("package:" + context.packageName)))
+                            }.onFailure { android.widget.Toast.makeText(context, "Busca Mostrar sobre otras apps en Ajustes", android.widget.Toast.LENGTH_LONG).show() }
+                        }) { Text("Activar burbuja flotante (opcional)") }
+                    }
+                    if (!running) Text("Si compartes toda la pantalla, activa No molestar para ocultar notificaciones.",
+                        style = MaterialTheme.typography.bodySmall, color = Color.DarkGray)
                 }
             }
         }
-        Spacer(Modifier.height(10.dp))
-        Text("Calidad gaming", style = MaterialTheme.typography.titleMedium)
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("480p", "720p", "1080p").forEach { q ->
-                FilterChip(selected = quality == q, onClick = { if (!running) onQuality(q) }, label = { Text(q) })
+        Surface(shadowElevation = 6.dp, color = Color.White) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
+                if (!running && status != "Listo para gaming" && status != "Gaming detenido") {
+                    Text(status, color = Color(0xFF8B2942), style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(bottom = 6.dp))
+                }
+                Button(onClick = { if (running) confirmStop = true else onStart() },
+                    enabled = running || ready,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp),
+                    shape = RoundedCornerShape(18.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = if (running) StreamDanger else StreamPurple)) {
+                    Text(when {
+                        running -> "Detener transmisión"
+                        !ready -> "Completa los datos para iniciar"
+                        dual -> "Transmitir a dos destinos"
+                        else -> "Iniciar transmisión"
+                    }, style = MaterialTheme.typography.titleMedium)
+                }
             }
         }
-
-        Spacer(Modifier.height(10.dp))
-        Text("Controles rápidos", style = MaterialTheme.typography.titleMedium)
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            AssistChip(onClick = { if (!running) onMic(!micEnabled) }, label = { Text(if (micEnabled) "🎙 Mic ON" else "🔇 Mic OFF") })
-            AssistChip(onClick = { if (!running) onAudio(!audioEnabled) }, label = { Text(if (audioEnabled) "🔊 Juego ON" else "🔇 Juego OFF") })
-            AssistChip(onClick = { onLowLatency(!lowLatency) }, label = { Text(if (lowLatency) "⚡ Baja latencia" else "🐢 Estable") })
-        }
-        Spacer(Modifier.height(10.dp))
-        Text("Experiencia profesional", style = MaterialTheme.typography.titleMedium)
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            AssistChip(onClick = { onAutoOpenGame(!autoOpenGame) }, label = { Text(if (autoOpenGame) "🎮 Abrir juego" else "🎮 Manual") })
-            AssistChip(onClick = { onChatOverlay(!chatOverlay) }, label = { Text(if (chatOverlay) "💬 Chat ON" else "💬 Chat OFF") })
-            AssistChip(onClick = { if (!running) onAutoReconnect(!autoReconnect) }, label = { Text(if (autoReconnect) "🔄 Reconexión ON" else "🔄 Reconexión OFF") })
-            AssistChip(onClick = { onShowStats(!showStats) }, label = { Text(if (showStats) "📊 Stats ON" else "📊 Stats OFF") })
-            AssistChip(onClick = { onAutoScene(!autoScene) }, label = { Text(if (autoScene) "🎬 Auto escenas" else "🎬 Manual escenas") })
-            AssistChip(onClick = { onPerformanceMode(!performanceMode) }, label = { Text(if (performanceMode) "🚀 Rendimiento" else "🔋 Equilibrado") })
-        }
-        Spacer(Modifier.height(10.dp))
-        Text("Audio", style = MaterialTheme.typography.titleMedium)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            AssistChip(
-                onClick = { if (!running) onAudio(!audioEnabled) },
-                label = { Text(if (audioEnabled) "🎮 Audio del juego" else "🔇 Juego silenciado") }
-            )
-            AssistChip(onClick = {}, enabled = false, label = { Text("📱 Pantalla completa") })
-        }
-
-        Spacer(Modifier.height(12.dp))
-        Text("Acciones rápidas", style = MaterialTheme.typography.titleMedium)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            AssistChip(onClick = { if (!running) onMic(!micEnabled) }, label = { Text(if (micEnabled) "🎙 Mic" else "🔇 Mic") }, modifier = Modifier.weight(1f))
-            AssistChip(onClick = { if (!running) onAudio(!audioEnabled) }, label = { Text(if (audioEnabled) "🔊 Juego" else "🔇 Juego") }, modifier = Modifier.weight(1f))
-            AssistChip(onClick = { if (running) onScene("Pausa") }, label = { Text("⏸ Pausa") }, modifier = Modifier.weight(1f))
-            AssistChip(onClick = { onScene("Gameplay") }, label = { Text("🎮 Juego") }, modifier = Modifier.weight(1f))
-        }
-
-        Spacer(Modifier.height(12.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(
-                onClick = { onScene("Pausa") },
-                enabled = running,
-                modifier = Modifier.weight(1f)
-            ) { Text("⏸ Pausa") }
-            OutlinedButton(
-                onClick = { onScene("Gameplay") },
-                enabled = running,
-                modifier = Modifier.weight(1f)
-            ) { Text("🎮 Gameplay") }
-        }
-
-        Spacer(Modifier.height(8.dp))
-        Button(
-            onClick = if (running) onStop else onStart,
-            enabled = running || (server.isNotBlank() && streamKey.isNotBlank()),
-            modifier = Modifier.fillMaxWidth().height(60.dp),
-            shape = RoundedCornerShape(18.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = if (running) StreamDanger else StreamPurple)
-        ) {
-            Text(if (running) "⏹ DETENER GAMING" else "🔴 INICIAR GAMING")
-        }
-
-        Spacer(Modifier.height(8.dp))
-        Text(
-            "Inicia la captura, acepta el permiso de Android y luego abre Free Fire. StreamTotal continuará en segundo plano.",
-            style = MaterialTheme.typography.bodySmall,
-            color = Color.Gray
-        )
     }
 }
 
 @Composable
-private fun GamingStatCard(label: String, value: String, detail: String, modifier: Modifier) {
-    Surface(modifier = modifier, shape = RoundedCornerShape(14.dp), color = Color(0xFF2A2533)) {
-        Column(Modifier.padding(10.dp)) {
-            Text(label, color = Color(0xFFBEB7C8), style = MaterialTheme.typography.labelSmall)
-            Text(value, color = Color.White, style = MaterialTheme.typography.titleMedium)
-            Text(detail, color = Color(0xFFAAA2B3), style = MaterialTheme.typography.labelSmall)
+private fun StudioToggle(title: String, checked: Boolean, enabled: Boolean, change: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        Switch(checked = checked, onCheckedChange = change, enabled = enabled)
+    }
+}
+
+@Composable
+private fun DestinationEditor(
+    index: Int, server: String, secret: String, changeServer: (String) -> Unit, changeKey: (String) -> Unit
+) {
+    val valid = buildRtmpEndpoint(server, secret).isNotBlank()
+    var editing by remember(index) { mutableStateOf(!valid) }
+    val name = destinationLabel(server, index)
+    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), color = Color.White) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Surface(Modifier.size(32.dp), shape = RoundedCornerShape(10.dp),
+                    color = if (index == 0) Color(0xFFEEE9FF) else Color(0xFFDAF8FF)) {
+                    Box(contentAlignment = Alignment.Center) { Text("${index + 1}", color = Color(0xFF292149)) }
+                }
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(name, style = MaterialTheme.typography.titleMedium)
+                    Text(if (valid) "Datos guardados" else "Faltan datos válidos",
+                        style = MaterialTheme.typography.bodySmall, color = if (valid) Color(0xFF086348) else Color(0xFF7D5433))
+                }
+                if (valid) TextButton(onClick = { editing = !editing }) { Text(if (editing) "Listo" else "Editar") }
+            }
+            if (editing || !valid) {
+                if (index == 1) Text("Para TikTok, usa el servidor y la clave que te da TikTok LIVE para software externo.",
+                    style = MaterialTheme.typography.bodySmall, color = Color.DarkGray)
+                if (index == 0 && server.isBlank()) TextButton(onClick = { changeServer(socialPresets.first().server) }) {
+                    Text("Usar servidor de YouTube")
+                }
+                OutlinedTextField(value = server, onValueChange = changeServer,
+                    modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("Servidor RTMP o RTMPS") },
+                    shape = RoundedCornerShape(14.dp))
+                OutlinedTextField(value = secret, onValueChange = changeKey,
+                    modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("Clave de transmisión") },
+                    shape = RoundedCornerShape(14.dp),
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
+            }
         }
     }
 }
@@ -1041,6 +977,16 @@ private fun SettingsPanel(
     }
 }
 
+@Composable
+private fun StudioBrand(size: Int) {
+    Surface(modifier = Modifier.size(size.dp), shape = RoundedCornerShape((size / 3).dp), color = Color(0xFF100931)) {
+        androidx.compose.foundation.Image(
+            painter = androidx.compose.ui.res.painterResource(R.drawable.streamtotal_brand),
+            contentDescription = null,
+            modifier = Modifier.fillMaxSize()
+        )
+    }
+}
 
 @Composable
 private fun AccountConnectRow(
@@ -1090,7 +1036,8 @@ private val StreamSuccess = Color(0xFF19A974)
 private val StreamBackground = Color(0xFFF5F3F9)
 
 // Responsive sizing: keeps controls reachable on compact phones such as ZTE Blade A56.
-private fun compactUi(): Boolean = false
+@Composable
+private fun compactUi(): Boolean = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 760
 
 @Composable
 private fun StreamTotalTheme(content: @Composable () -> Unit) {

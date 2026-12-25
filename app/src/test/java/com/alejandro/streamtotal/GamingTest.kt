@@ -30,15 +30,54 @@ class GamingTest {
         assertEquals("rtmps://example.org/app/key", buildRtmpEndpoint("rtmps://example.org/app/", "key"))
     }
 
-    @Test fun clockStartsOnTrafficAndStaleTrafficCannotRestartStoppedSession() {
-        val waiting = GamingState("Conectado", true)
-        assertFalse(waiting.live)
-        assertFalse(waiting.traffic(0, 20).live)
-        val live = waiting.traffic(2_000_000, 50)
-        assertTrue(live.live)
-        assertEquals(50L, live.traffic(1_000_000, 70).startedAt)
-        assertEquals(0L, live.traffic(0, 80).startedAt)
-        assertFalse(GamingState().traffic(2_000_000, 100).live)
+    @Test fun twoPlatformsKeepIndependentStatusAndClock() {
+        val yt = OutputState("YouTube", "en vivo", 1_500_000)
+        val tk = OutputState("TikTok", "en vivo", 1_400_000)
+        val down = OutputState("TikTok", "reintento 1/6")
+        val failed = OutputState("YouTube", "revisa la clave", ended = true)
+        val both = combineOutputs(listOf(yt, tk), GamingState(), 100L)
+        assertEquals(2_900_000L, both.bitrate)
+        val one = combineOutputs(listOf(yt, down), both, 200L)
+        assertTrue(one.live)
+        assertEquals(100L, one.startedAt)
+        assertEquals(yt.rate, one.bitrate)
+        assertTrue(combineOutputs(listOf(failed, tk), both, 300L).live)
+        val retrying = combineOutputs(listOf(failed, down), one, 400L)
+        assertTrue(retrying.running)
+        assertFalse(retrying.live)
+        assertEquals(0L, retrying.startedAt)
+        assertFalse(combineOutputs(listOf(failed, down.copy(ended = true)), retrying, 500L).running)
+    }
+
+    @Test fun singleDestinationNeverUsesAnInactiveSecondKey() {
+        val primary = "rtmps://a.rtmps.youtube.com:443/live2/test"
+        val second = buildRtmpEndpoint("rtmps://push.example.org:443/live/", "test2?session=rev-9&token=demo")
+        assertEquals("rtmps://push.example.org:443/live/test2?session=rev-9&token=demo", second)
+        assertEquals(listOf(primary), streamTargets(primary, second, false))
+        assertEquals(listOf(primary, second), streamTargets(primary, second, true))
+        assertTrue(streamTargets(primary, "", true).isEmpty())
+        assertTrue(streamTargets(primary, primary, true).isEmpty())
+        assertEquals("YouTube", destinationLabel(primary, 0))
+        assertEquals("TikTok", destinationLabel("rtmps://live.tiktok.com/live/fake", 1))
+        assertEquals("Destino 2", destinationLabel(second, 1))
+    }
+
+    @Test fun congestionCutsRateAndRecoveryIsGradual() {
+        val rate = UploadRate(2_000_000, true)
+        assertEquals(1_500_000, rate.target)
+        assertEquals(1_125_000, rate.sample(true, true))
+        repeat(10) { rate.sample(true, true) }
+        assertEquals(700_000, rate.target)
+        repeat(12) { rate.sample(false, false) }
+        repeat(9) { rate.sample(false, true) }
+        assertEquals(700_000, rate.target)
+        assertEquals(800_000, rate.sample(false, true))
+        repeat(300) { rate.sample(false, true) }
+        assertEquals(2_000_000, rate.target)
+    }
+
+    @Test fun backoffIsBounded() {
+        assertEquals(listOf(1000L, 2000L, 4000L, 8000L, 8000L, 8000L, null), (0..6).map { retryDelayMs(it) })
     }
 
     @Test fun retryOnlyNetworkErrorsAndKeepPrivateDetailsOutOfMessages() {

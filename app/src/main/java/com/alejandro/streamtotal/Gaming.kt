@@ -19,7 +19,8 @@ internal data class GamingState(
     val status: String = "Listo para gaming",
     val running: Boolean = false,
     val bitrate: Long = 0L,
-    val startedAt: Long = 0L
+    val startedAt: Long = 0L,
+    val outputs: List<OutputState> = emptyList()
 ) {
     val live get() = running && bitrate > 0L
     val rateText get() = if (live) {
@@ -27,11 +28,6 @@ internal data class GamingState(
         else String.format(Locale.US, "%.1f Mbps", bitrate / 1_000_000.0)
     } else "—"
 
-    fun traffic(rate: Long, now: Long): GamingState {
-        if (!running) return this
-        if (rate <= 0L) return GamingState("Conectado · sin datos", running = true)
-        return GamingState("🔴 EN VIVO", true, rate, if (live) startedAt else now)
-    }
 }
 
 internal fun buildRtmpEndpoint(server: String, key: String): String {
@@ -48,7 +44,9 @@ internal fun buildRtmpEndpoint(server: String, key: String): String {
         if (uri.rawPath != "/live2" && uri.rawPath != "/live2/$secret") return ""
         return "rtmps://a.rtmps.youtube.com:443/live2/$secret"
     }
-    return "$base/$secret"
+    if (uri.rawUserInfo != null || uri.rawFragment != null || uri.rawQuery != null ||
+        secret.contains("://") || secret.contains('#')) return ""
+    return if (base.endsWith("/$secret")) base else "$base/$secret"
 }
 
 internal enum class RtmpFailure(val message: String, val retryable: Boolean = false) {
@@ -67,4 +65,59 @@ internal fun classifyFailure(reason: String): RtmpFailure {
         listOf("ssl", "tls", "certificate").any { it in detail } -> RtmpFailure.TLS
         else -> RtmpFailure.NETWORK
     }
+}
+
+internal fun streamTargets(first: String, second: String, dual: Boolean): List<String> = when {
+    first.isBlank() -> emptyList()
+    !dual -> listOf(first)
+    second.isBlank() || first == second -> emptyList()
+    else -> listOf(first, second)
+}
+
+internal fun destinationLabel(url: String, index: Int): String {
+    val host = runCatching { URI(url).host?.lowercase(Locale.ROOT) }.getOrNull().orEmpty()
+    return when {
+        host.endsWith(".youtube.com") -> "YouTube"
+        host.endsWith(".tiktok.com") || host.endsWith(".tiktokcdn.com") -> "TikTok"
+        else -> "Destino ${index + 1}"
+    }
+}
+
+internal fun initialRate(limit: Int, dual: Boolean) = if (dual) limit * 3 / 4 else limit
+
+// One encoder feeds both sockets. Back off promptly but probe upward only after 20 quiet seconds.
+internal class UploadRate(private val limit: Int, dual: Boolean) {
+    var target = initialRate(limit, dual)
+        private set
+    private val floor = maxOf(700_000, limit / 3).coerceAtMost(target)
+    private var quiet = 0
+    fun sample(backlog: Boolean, allSending: Boolean): Int {
+        if (backlog) {
+            quiet = 0
+            target = maxOf(floor, target * 3 / 4)
+        } else if (!allSending) {
+            quiet = 0
+        } else if (++quiet >= 10) {
+            quiet = 0
+            target = minOf(limit, target + maxOf(100_000, target / 10))
+        }
+        return target
+    }
+}
+
+internal fun retryDelayMs(failures: Int): Long? = when (failures) {
+    0 -> 1_000L
+    1 -> 2_000L
+    2 -> 4_000L
+    3, 4, 5 -> 8_000L
+    else -> null
+}
+
+internal data class OutputState(val label: String, val detail: String = "conectando", val rate: Long = 0, val ended: Boolean = false)
+
+internal fun combineOutputs(outputs: List<OutputState>, previous: GamingState, now: Long): GamingState {
+    val total = outputs.filterNot { it.ended }.sumOf { it.rate.coerceAtLeast(0L) }
+    val text = outputs.joinToString(" · ") { "${it.label}: ${it.detail}" }
+    val since = if (total <= 0L) 0L else if (previous.live) previous.startedAt else now
+    return GamingState(text, outputs.any { !it.ended }, total, since, outputs)
 }

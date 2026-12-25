@@ -1,0 +1,174 @@
+package com.alejandro.streamtotal
+
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import com.pedro.common.ConnectChecker
+import com.pedro.library.util.streamclient.StreamBaseClient
+
+// All mutable connection state is confined to the main thread. Each destination has
+// its own timeout and retry budget. Only the encoder and the rate limit are shared.
+internal class RtmpOutputs {
+    private val main = Handler(Looper.getMainLooper())
+    @Volatile private var links = emptyList<Link>()
+    private var previous = GamingState()
+    private lateinit var rate: UploadRate
+    private lateinit var applyRate: (Int) -> Unit
+    private lateinit var retire: (Int) -> Unit
+    private lateinit var update: (GamingState) -> Unit
+    private lateinit var keyframe: () -> Unit
+
+    fun checker(index: Int): ConnectChecker = object : ConnectChecker {
+        private fun event(action: Link.() -> Unit) {
+            val link = links.getOrNull(index) ?: return
+            main.post {
+                if (links.getOrNull(index) === link && !link.state.ended) link.action()
+            }
+        }
+        override fun onConnectionStarted(url: String) = event { started() }
+        override fun onConnectionSuccess() = event { success() }
+        override fun onNewBitrate(bitrate: Long) = event { traffic(bitrate) }
+        override fun onConnectionFailed(reason: String) = event { failed(classifyFailure(reason)) }
+        override fun onDisconnect() = event { failed(RtmpFailure.NETWORK) }
+        override fun onAuthError() = event { failed(RtmpFailure.REJECTED) }
+        override fun onAuthSuccess() = Unit
+    }
+
+    fun begin(
+        urls: List<String>, limit: Int, reconnect: Boolean, videoOnly: Boolean,
+        client: (Int) -> StreamBaseClient, setRate: (Int) -> Unit,
+        requestFrame: () -> Unit, stopOne: (Int) -> Unit, report: (GamingState) -> Unit
+    ) {
+        require(urls.size in 1..2)
+        clear()
+        rate = UploadRate(limit, urls.size == 2)
+        applyRate = setRate
+        keyframe = requestFrame
+        retire = stopOne
+        update = report
+        previous = GamingState()
+        links = urls.mapIndexed { index, url ->
+            val socket = client(index)
+            socket.setSocketTimeout(12_000L)
+            socket.setReTries(if (reconnect) 6 else 0)
+            socket.setLogs(false)
+            socket.setOnlyVideo(videoOnly)
+            Link(index, destinationLabel(url, index), socket, reconnect)
+        }
+        links.forEach { it.watch() }
+        render()
+        main.postDelayed(checkRate, 2_000L)
+    }
+
+    fun clear() {
+        main.removeCallbacks(checkRate)
+        links.forEach { it.cancel() }
+        links = emptyList()
+    }
+
+    private fun render() {
+        previous = combineOutputs(links.map { it.state }, previous, SystemClock.elapsedRealtime())
+        update(previous)
+    }
+
+    private val checkRate = object : Runnable {
+        override fun run() {
+            val active = links.filterNot { it.state.ended }
+            if (active.isEmpty()) return
+            val congested = active.map { it.backlog() }.any { it }
+            val before = rate.target
+            val next = rate.sample(congested, active.all { it.state.rate > 0L })
+            if (before != next) runCatching { applyRate(next) }
+            main.postDelayed(this, 2_000L)
+        }
+    }
+
+    private inner class Link(
+        val index: Int, val label: String, val client: StreamBaseClient, val reconnect: Boolean
+    ) {
+        var state = OutputState(label)
+        private var connected = false
+        private var pending = false
+        private var failures = 0
+        private var healthySince = 0L
+        private var dropped = 0L
+        private val timeout = Runnable {
+            if (links.getOrNull(index) === this && !state.ended) {
+                pending = false
+                failed(RtmpFailure.NETWORK)
+            }
+        }
+
+        fun cancel() = main.removeCallbacks(timeout)
+        fun watch(delay: Long = 0L) {
+            cancel()
+            main.postDelayed(timeout, 20_000L + delay)
+        }
+
+        fun started() {
+            pending = false
+            connected = false
+            watch()
+        }
+
+        fun success() {
+            if (pending) return
+            connected = true
+            state = OutputState(label, "esperando datos")
+            runCatching { keyframe() }
+            watch()
+            render()
+        }
+
+        fun traffic(value: Long) {
+            if (!connected || pending) return
+            val now = SystemClock.elapsedRealtime()
+            if (value > 0L) {
+                if (healthySince == 0L) healthySince = now
+                if (failures > 0 && now - healthySince >= 30_000L) {
+                    failures = 0
+                    client.setReTries(6)
+                }
+                watch()
+                state = OutputState(label, "en vivo", value)
+            } else {
+                healthySince = 0L
+                state = OutputState(label, "sin datos")
+            }
+            render()
+        }
+
+        fun backlog(): Boolean {
+            if (!connected || pending) return false
+            return runCatching {
+                val current = client.getDroppedVideoFrames()
+                val lost = current > dropped
+                dropped = current
+                lost || client.hasCongestion(15f) || client.getQueueBytesOut() > rate.target / 16L
+            }.getOrDefault(false)
+        }
+
+        fun failed(problem: RtmpFailure) {
+            if (pending && problem.retryable) return
+            connected = false
+            healthySince = 0L
+            cancel()
+            val delay = if (reconnect && problem.retryable) retryDelayMs(failures) else null
+            if (delay != null && runCatching { client.reTry(delay, "Network interruption", null) }.getOrDefault(false)) {
+                pending = true
+                failures++
+                state = OutputState(label, "reintento $failures/6")
+                watch(delay)
+            } else {
+                state = OutputState(label, when (problem) {
+                    RtmpFailure.REJECTED -> "revisa la clave"
+                    RtmpFailure.TLS -> "error TLS"
+                    RtmpFailure.DESTINATION -> "servidor inválido"
+                    RtmpFailure.NETWORK -> "sin conexión"
+                }, ended = true)
+                if (links.any { !it.state.ended }) retire(index)
+            }
+            render()
+        }
+    }
+}
