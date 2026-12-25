@@ -9,8 +9,6 @@ import android.os.SystemClock
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
-import android.content.BroadcastReceiver
-import android.content.IntentFilter
 import android.media.projection.MediaProjectionManager
 import android.view.SurfaceHolder
 import androidx.activity.ComponentActivity
@@ -178,7 +176,7 @@ private fun StudioScreen() {
     var streamKey2 by remember { mutableStateOf(prefs.getString("streamKey2", "") ?: "") }
     var title by remember { mutableStateOf(prefs.getString("title", "Mi transmisión") ?: "Mi transmisión") }
     var quality by remember { mutableStateOf(prefs.getString("quality", "720p") ?: "720p") }
-    var tab by remember { mutableStateOf("EN VIVO") }
+    var tab by remember { mutableStateOf(if (ScreenStreamService.state.value.running) "🎮 GAMING" else "EN VIVO") }
     var socialSlot by remember { mutableIntStateOf(1) }
     var socialNetwork by remember { mutableStateOf(prefs.getString("socialNetwork1", "YouTube") ?: "YouTube") }
     var status by remember { mutableStateOf("Listo para transmitir") }
@@ -190,11 +188,9 @@ private fun StudioScreen() {
     var bitrateText by remember { mutableStateOf("—") }
     var gamingServer by remember { mutableStateOf(prefs.getString("gamingServer", "") ?: "") }
     var gamingKey by remember { mutableStateOf(prefs.getString("gamingKey", "") ?: "") }
-    var gamingRunning by remember { mutableStateOf(false) }
-    var gamingStatus by remember { mutableStateOf("Listo para gaming") }
-    var gamingBitrate by remember { mutableStateOf("—") }
-    var gamingElapsed by remember { mutableLongStateOf(0L) }
-    var gamingStartedAt by remember { mutableLongStateOf(0L) }
+    val gaming by ScreenStreamService.state.collectAsState()
+    var gamingNotice by remember { mutableStateOf<String?>(null) }
+    var gamingElapsed by remember(gaming.startedAt) { mutableLongStateOf(0L) }
     var gamingScene by remember { mutableStateOf("Gameplay") }
     var gamingQuality by remember { mutableStateOf(prefs.getString("gamingQuality", "720p") ?: "720p") }
     var gamingAudio by remember { mutableStateOf(prefs.getBoolean("gamingAudio", true)) }
@@ -219,7 +215,11 @@ private fun StudioScreen() {
 
     val gamingProjectionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val gamingUrl = buildRtmpEndpoint(gamingServer, gamingKey)
-        if (result.resultCode == android.app.Activity.RESULT_OK && result.data != null && gamingUrl.isNotBlank()) {
+        if (!captureGranted(result.resultCode, result.data != null)) {
+            gamingNotice = "Captura cancelada. Autoriza compartir la pantalla para transmitir."
+        } else if (gamingUrl.isBlank()) {
+            gamingNotice = "Revisa el servidor y escribe la clave en su campo separado"
+        } else {
             val intent = Intent(context, ScreenStreamService::class.java).apply {
                 action = ScreenStreamService.ACTION_START
                 putExtra(ScreenStreamService.EXTRA_RESULT_CODE, result.resultCode)
@@ -227,18 +227,15 @@ private fun StudioScreen() {
                 putExtra(ScreenStreamService.EXTRA_URL, gamingUrl)
                 putExtra(ScreenStreamService.EXTRA_INTERNAL_AUDIO, gamingAudio)
                 putExtra(ScreenStreamService.EXTRA_QUALITY, gamingQuality)
+                putExtra(ScreenStreamService.EXTRA_MIC, gamingMic)
+                putExtra(ScreenStreamService.EXTRA_RECONNECT, gamingAutoReconnect)
             }
-            if (Settings.canDrawOverlays(context)) {
-                try {
-                    context.startService(Intent(context, FloatingControlService::class.java))
-                } catch (_: Exception) {}
+            gamingNotice = null
+            try {
+                ContextCompat.startForegroundService(context, intent)
+            } catch (_: Exception) {
+                gamingNotice = "Android no permitió iniciar Gaming. Vuelve a intentarlo desde la app."
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ContextCompat.startForegroundService(context, intent) else context.startService(intent)
-            gamingRunning = true
-            gamingStartedAt = SystemClock.elapsedRealtime()
-            gamingElapsed = 0L
-            gamingStatus = "Conectando gaming…"
-            gamingBitrate = "—"
         }
     }
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -259,34 +256,10 @@ private fun StudioScreen() {
 
     var camera: MultiCamera2? by remember { mutableStateOf(null) }
 
-    LaunchedEffect(gamingRunning) {
-        while (gamingRunning) {
-            gamingElapsed = (SystemClock.elapsedRealtime() - gamingStartedAt) / 1000L
+    LaunchedEffect(gaming.startedAt) {
+        while (gaming.live && gaming.startedAt > 0L) {
+            gamingElapsed = (SystemClock.elapsedRealtime() - gaming.startedAt) / 1000L
             delay(1000)
-        }
-    }
-
-    DisposableEffect(context) {
-        val receiver = object : BroadcastReceiver() {
-            override fun onReceive(ctx: Context?, intent: Intent?) {
-                if (intent?.action == ScreenStreamService.ACTION_STATUS) {
-                    gamingStatus = intent.getStringExtra(ScreenStreamService.EXTRA_STATUS) ?: gamingStatus
-                    if (intent.hasExtra(ScreenStreamService.EXTRA_BITRATE)) {
-                        val value = intent.getLongExtra(ScreenStreamService.EXTRA_BITRATE, 0L)
-                        gamingBitrate = if (value > 0L) String.format(Locale.US, "%.1f Mbps", value / 1_000_000.0) else "—"
-                    }
-                }
-            }
-        }
-        val filter = IntentFilter(ScreenStreamService.ACTION_STATUS)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
-        } else {
-            @Suppress("DEPRECATION")
-            context.registerReceiver(receiver, filter)
-        }
-        onDispose {
-            try { context.unregisterReceiver(receiver) } catch (_: Exception) {}
         }
     }
 
@@ -371,9 +344,9 @@ private fun StudioScreen() {
                 Column(Modifier.weight(1f)) {
                     Text("StreamTotal", style = MaterialTheme.typography.titleLarge, color = Color(0xFF19171F))
                     Text(
-                        if (isStreaming) "Transmitiendo ahora" else "Tu centro de creación",
+                        if (gaming.running) gaming.status else if (isStreaming) "Transmitiendo ahora" else "Tu centro de creación",
                         style = MaterialTheme.typography.bodySmall,
-                        color = if (isStreaming) StreamDanger else Color(0xFF77727F)
+                        color = if (isStreaming || gaming.live) StreamDanger else Color(0xFF77727F)
                     )
                 }
                 Surface(
@@ -381,19 +354,19 @@ private fun StudioScreen() {
                     color = if (isStreaming) Color(0xFFFFE8EC) else Color(0xFFF0EDF5)
                 ) {
                     Row(Modifier.padding(horizontal = 11.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(if (isStreaming) "●" else "○", color = if (isStreaming) StreamDanger else Color(0xFF8B8594))
+                        Text(if (isStreaming || gaming.live) "●" else "○", color = if (isStreaming || gaming.live) StreamDanger else Color(0xFF8B8594))
                         Spacer(Modifier.width(5.dp))
                         Text(
-                            if (isStreaming) formatTime(elapsed) else "LISTO",
+                            if (gaming.running) formatTime(gamingElapsed) else if (isStreaming) formatTime(elapsed) else "LISTO",
                             style = MaterialTheme.typography.labelMedium,
-                            color = if (isStreaming) StreamDanger else Color(0xFF66616E)
+                            color = if (isStreaming || gaming.live) StreamDanger else Color(0xFF66616E)
                         )
                     }
                 }
             }
         }
 
-        Box(
+        if ((tab != "🎮 GAMING" && !gaming.running) || isStreaming || isRecording) Box(
             Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)
                 .heightIn(min = if (compactUi()) 165.dp else 190.dp, max = if (compactUi()) 210.dp else 270.dp)
                 .aspectRatio(16f / 9f, matchHeightConstraintsFirst = false)
@@ -465,6 +438,10 @@ private fun StudioScreen() {
                 title, { title = it },
                 isStreaming, isRecording, muted,
                 onStart = {
+                    if (gaming.running) {
+                        android.widget.Toast.makeText(context, "Primero detén Gaming", android.widget.Toast.LENGTH_SHORT).show()
+                        return@LivePanel
+                    }
                     saveSettings()
                     val url1 = buildRtmpEndpoint(destination1, streamKey1)
                     val url2 = buildRtmpEndpoint(destination2, streamKey2)
@@ -548,9 +525,10 @@ private fun StudioScreen() {
                 }
             )
             "🎮 GAMING" -> GamingPanel(
-                running = gamingRunning,
-                status = gamingStatus,
-                bitrate = gamingBitrate,
+                running = gaming.running,
+                live = gaming.live,
+                status = if (gaming.running) gaming.status else gamingNotice ?: gaming.status,
+                bitrate = gaming.rateText,
                 elapsed = gamingElapsed,
                 scene = gamingScene,
                 onScene = { gamingScene = it },
@@ -585,8 +563,12 @@ private fun StudioScreen() {
                 destinationCount = destinationCount,
                 onDestinationCount = { destinationCount = it.coerceIn(1, 4); prefs.edit().putInt("destinationCount", destinationCount).apply() },
                 onStart = {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(context)) {
-                        gamingStatus = "Activa Permitir mostrar sobre otras apps"
+                    if (isStreaming || isRecording) {
+                        gamingNotice = "Primero detén la transmisión o grabación de cámara"
+                    } else if (buildRtmpEndpoint(gamingServer, gamingKey).isBlank()) {
+                        gamingNotice = "Revisa el servidor RTMP y la clave por separado"
+                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(context)) {
+                        gamingNotice = "Activa Permitir mostrar sobre otras apps"
                         val overlayIntent = Intent(
                             Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                             Uri.parse("package:" + context.packageName)
@@ -595,7 +577,7 @@ private fun StudioScreen() {
                     } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                         ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
                     ) {
-                        gamingStatus = "Permite las notificaciones para ver el estado EN VIVO"
+                        gamingNotice = "Permite las notificaciones para ver el estado de Gaming"
                         notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                     } else {
                         requestGamingProjection = true
@@ -603,11 +585,6 @@ private fun StudioScreen() {
                 },
                 onStop = {
                     context.startService(Intent(context, ScreenStreamService::class.java).setAction(ScreenStreamService.ACTION_STOP))
-                    gamingRunning = false
-                    gamingStartedAt = 0L
-                    gamingElapsed = 0L
-                    gamingStatus = "Gaming detenido"
-                    gamingBitrate = "—"
                 }
             )
             "ESCENAS" -> ScenesPanel(title, { title = it }, quality, { quality = it; saveSettings() })
@@ -761,6 +738,7 @@ private fun LivePanel(
 @Composable
 private fun GamingPanel(
     running: Boolean,
+    live: Boolean,
     status: String,
     bitrate: String,
     elapsed: Long,
@@ -816,8 +794,8 @@ private fun GamingPanel(
                     Column(Modifier.weight(1f)) {
                         Text("🎮 GAMING STUDIO", color = Color.White, style = MaterialTheme.typography.headlineSmall)
                         Text(
-                            if (running) "● $status" else "Free Fire · listo para jugar",
-                            color = if (running) Color(0xFFFF5A6F) else Color(0xFFD0CBD8)
+                            status,
+                            color = if (live) StreamSuccess else Color(0xFFD0CBD8)
                         )
                     }
                     Text(formatTime(elapsed), color = Color.White, style = MaterialTheme.typography.titleMedium)
@@ -833,10 +811,14 @@ private fun GamingPanel(
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(14.dp),
-                        color = if (running) Color(0xFF183B2E) else Color(0xFF27222F)
+                        color = if (live) Color(0xFF183B2E) else Color(0xFF27222F)
                     ) {
                         Row(Modifier.padding(horizontal = 12.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(if (running) "● EN VIVO" else "○ LISTO", color = if (running) StreamSuccess else Color(0xFFBEB7C8), style = MaterialTheme.typography.labelLarge)
+                            Text(when {
+                                live -> "● EN VIVO"
+                                running -> "○ EN ESPERA"
+                                else -> "○ INACTIVO"
+                            }, color = if (live) StreamSuccess else Color(0xFFBEB7C8), style = MaterialTheme.typography.labelLarge)
                             Spacer(Modifier.width(12.dp))
                             Text("Latencia " + if (lowLatency) "baja" else "normal", color = Color.White, style = MaterialTheme.typography.labelMedium)
                             Spacer(Modifier.weight(1f))
@@ -928,7 +910,7 @@ private fun GamingPanel(
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             AssistChip(onClick = { onAutoOpenGame(!autoOpenGame) }, label = { Text(if (autoOpenGame) "🎮 Abrir juego" else "🎮 Manual") })
             AssistChip(onClick = { onChatOverlay(!chatOverlay) }, label = { Text(if (chatOverlay) "💬 Chat ON" else "💬 Chat OFF") })
-            AssistChip(onClick = { onAutoReconnect(!autoReconnect) }, label = { Text(if (autoReconnect) "🔄 Reconexión ON" else "🔄 Reconexión OFF") })
+            AssistChip(onClick = { if (!running) onAutoReconnect(!autoReconnect) }, label = { Text(if (autoReconnect) "🔄 Reconexión ON" else "🔄 Reconexión OFF") })
             AssistChip(onClick = { onShowStats(!showStats) }, label = { Text(if (showStats) "📊 Stats ON" else "📊 Stats OFF") })
             AssistChip(onClick = { onAutoScene(!autoScene) }, label = { Text(if (autoScene) "🎬 Auto escenas" else "🎬 Manual escenas") })
             AssistChip(onClick = { onPerformanceMode(!performanceMode) }, label = { Text(if (performanceMode) "🚀 Rendimiento" else "🔋 Equilibrado") })
@@ -1096,22 +1078,6 @@ private fun AccountConnectRow(
     }
 }
 
-private fun buildRtmpEndpoint(server: String, key: String): String {
-    val cleanServer = server.trim().trimEnd('/')
-    val cleanKey = key.trim().trim('/')
-    if (cleanServer.isBlank() || cleanKey.isBlank()) return ""
-
-    // YouTube recommends RTMPS. Convert only its known standard RTMP URL to
-    // the matching secure ingest host and port; preserve custom URLs verbatim.
-    val endpointServer = if (
-        cleanServer.equals("rtmp://a.rtmp.youtube.com/live2", ignoreCase = true)
-    ) {
-        "rtmps://a.rtmps.youtube.com:443/live2"
-    } else {
-        cleanServer
-    }
-    return "$endpointServer/$cleanKey"
-}
 
 private fun formatTime(seconds: Long): String =
     String.format(Locale.US, "%02d:%02d:%02d", seconds / 3600, (seconds % 3600) / 60, seconds % 60)

@@ -73,7 +73,7 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          gradle assembleRelease bundleRelease --stacktrace
+          gradle testReleaseUnitTest assembleRelease bundleRelease --stacktrace
 
       - name: Verify APK signature
         run: |
