@@ -297,6 +297,8 @@ class GamingTest {
         val chat = AudienceEvent("1","YouTube","Luz","Vamos")
         assertTrue(q.add(chat))
         assertTrue(q.add(chat.copy(id="2",support=true)))
+        now = 14_999L
+        assertFalse(q.add(chat.copy(id="duplicate")))
         now = 15_000L
         assertTrue(q.add(chat.copy(id="3")))
         assertTrue(requireNotNull(q.next()).support)

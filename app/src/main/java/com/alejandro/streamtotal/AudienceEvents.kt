@@ -172,7 +172,7 @@ internal class AlertQueue(private val options: AlertOptions, private val clock: 
             if (!options.readChat && !options.showChat && !options.gameChat) return false
             if (!speak && !(options.silentChat && (options.gameChat || options.showChat))) return false
             if (byVoice) body = body.drop(5).trim()
-            if (body.isBlank() || pending.count { !it.support } >= 4 || pending.any { it.message.equals(body, true) }) return false
+            if (body.isBlank() || pending.count { !it.support } >= 4 || pending.any { !it.support && it.message.equals(body, true) }) return false
         }
         val safe = event.copy(author = sender, message = body, amount = clean(event.amount, 28),
             allowSpeech = speak, queuedAt = clock())
