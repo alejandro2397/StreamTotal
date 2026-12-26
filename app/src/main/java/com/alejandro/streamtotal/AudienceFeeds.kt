@@ -1,5 +1,9 @@
 package com.alejandro.streamtotal
 
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import java.security.MessageDigest
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.*
@@ -9,10 +13,20 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
-import org.json.JSONArray
 import org.json.JSONObject
 
+@Suppress("DEPRECATION")
+internal fun signingFingerprint(context: Context): String? = runCatching {
+    val pm = context.packageManager
+    val signatures = if (Build.VERSION.SDK_INT >= 28) {
+        pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES).signingInfo?.apkContentsSigners
+    } else pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES).signatures
+    val cert = requireNotNull(signatures?.firstOrNull())
+    MessageDigest.getInstance("SHA-1").digest(cert.toByteArray()).joinToString("") { "%02X".format(it) }
+}.getOrNull()
+
 internal class AudienceFeeds(
+    private val context: Context,
     private val config: AlertOptions,
     private val event: (AudienceEvent) -> Unit,
     private val remove: (String) -> Unit,
@@ -26,38 +40,14 @@ internal class AudienceFeeds(
     private var reconnect = 0
 
     fun start() {
-        val video = videoId(config.youtube)
+        val target = youtubeTarget(config.youtube)
         val yt = "YouTube"
-        if (video != null && config.googleKey.isNotBlank()) {
-            var chat: String? = null
-            var cursor: String? = null
-            poll(yt) {
-                if (chat == null) {
-                    val response = google("videos", mapOf("part" to "liveStreamingDetails", "id" to video))
-                    chat = response.optJSONArray("items")?.optJSONObject(0)
-                        ?.optJSONObject("liveStreamingDetails")?.optString("activeLiveChatId")?.takeIf { it.isNotBlank() }
-                }
-                if (chat == null) {
-                    status(yt, "Esperando chat público. Revisa el enlace.")
-                    return@poll 30_000L
-                }
-                val args = mutableMapOf("liveChatId" to chat.orEmpty(), "part" to "id,snippet,authorDetails",
-                    "maxResults" to "200", "hl" to "es")
-                cursor?.let { args["pageToken"] = it }
-                val page = google("liveChat/messages", args)
-                val items = page.optJSONArray("items") ?: JSONArray()
-                // The first response is history. Never read it as new contributions.
-                if (cursor != null) for (i in 0 until items.length()) {
-                    val item = items.optJSONObject(i) ?: continue
-                    val deleted = item.optJSONObject("snippet")?.optJSONObject("messageDeletedDetails")
-                        ?.optString("deletedMessageId").orEmpty()
-                    if (deleted.isNotBlank()) remove("yt:$deleted") else youtubeEvent(item)?.let(event)
-                }
-                cursor = page.optString("nextPageToken").takeIf { it.isNotEmpty() }
-                status(yt, "Chat conectado")
-                maxOf(7_000L, page.optLong("pollingIntervalMillis", 7_000L))
-            }
-        } else if (config.googleKey.isNotEmpty() || config.youtube.isNotEmpty()) status(yt, "Falta el video o la clave API")
+        if (target != null && config.googleKey.isNotBlank()) {
+            val session = YouTubeChat(target, ::google, event, remove) { status(yt, it) }
+            poll(yt) { session.step() }
+        } else if (config.googleKey.isNotEmpty() || config.youtube.isNotEmpty()) {
+            status(yt, "Falta el video, el @canal o la clave API")
+        }
         if (config.pageToken.isNotEmpty() && config.facebook.matches(Regex("[0-9]{4,32}"))) {
             val seen = linkedSetOf<String>()
             var first = true
@@ -80,16 +70,20 @@ internal class AudienceFeeds(
         if (config.elements.isNotBlank()) connectTips()
     }
 
+    private val certificate by lazy { signingFingerprint(context) }
     private suspend fun google(method: String, query: Map<String, String>): JSONObject {
         val url = "https://youtube.googleapis.com/youtube/v3/$method".toHttpUrl().newBuilder()
         query.forEach { (key, value) -> url.addQueryParameter(key, value) }
-        return read(Request.Builder().url(url.build()).header("X-Goog-Api-Key", config.googleKey).build())
+        if (config.googleKey.any { it.code !in 33..126 }) throw YouTubeStop("Revisa el formato de la clave API.")
+        val request = Request.Builder().url(url.build()).header("X-Goog-Api-Key", config.googleKey)
+            .header("X-Android-Package", context.packageName)
+        certificate?.let { request.header("X-Android-Cert", it) }
+        return read(request.build())
     }
 
-    private class ApiError(val code: Int) : IOException()
     private suspend fun read(request: Request) = withContext(Dispatchers.IO) {
         http.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) throw ApiError(response.code)
+            if (!response.isSuccessful) throw apiError(response.code, response.peekBody(16_384L).string())
             JSONObject(response.body?.string() ?: throw IOException())
         }
     }
@@ -105,6 +99,9 @@ internal class AudienceFeeds(
                     delay(interval)
                 } catch (e: CancellationException) {
                     throw e
+                } catch (e: YouTubeStop) {
+                    status(source, e.hint)
+                    break
                 } catch (e: Exception) {
                     if (e is ApiError && e.code in listOf(400,401,403,404,410)) {
                         status(source, "Error ${e.code}. Revisa el directo, los permisos y la cuota.")

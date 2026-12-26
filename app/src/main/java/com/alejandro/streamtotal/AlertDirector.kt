@@ -74,17 +74,19 @@ internal class AlertDirector(
             return
         }
         if (feeds == null) {
-            feeds = AudienceFeeds(options, ::receive, { id ->
-                queue.remove(id)
-                if (selected == id) skip()
-                change(status.copy(recent = status.recent.filterNot { it.id == id }))
-            }) { name, detail ->
+            feeds = AudienceFeeds(app, options, ::receive, ::retract) { name, detail ->
                 change(status.copy(sources = status.sources + (name to detail)))
             }
             feeds?.start()
             if (status.sources.isEmpty()) change(status.copy(sources = mapOf("Alertas" to "Sin fuentes. Configúralas antes de transmitir.")))
         }
         pump()
+    }
+
+    fun retract(id: String) {
+        queue.remove(id)
+        if (selected == id) skip()
+        change(status.copy(recent = status.recent.filterNot { it.id == id }))
     }
 
     fun receive(event: AudienceEvent) {

@@ -1,6 +1,14 @@
-# StreamTotal 0.4.0 · Alertas y voz
+# StreamTotal 0.4.1 · Alertas y voz
 
-En **Alertas**, toca **Probar aporte** o **Probar chat**. Los ejemplos se reproducen en el teléfono y no abren ninguna transmisión. Si falta la voz, instala los datos de una voz en español sin conexión desde los ajustes de texto a voz de Android.
+En **Alertas**, toca **Super Chat**, **Chat** o **Probar regalo de YouTube**. Los ejemplos se reproducen en el teléfono y no abren ninguna transmisión. Si falta la voz, instala los datos de una voz en español sin conexión desde los ajustes de texto a voz de Android.
+
+## YouTube desde Android
+
+1. Entra en **Alertas → YouTube → Cómo conseguir mi clave**. Abre Google Cloud y habilita [YouTube Data API v3](https://console.cloud.google.com/apis/library/youtube.googleapis.com) en tu proyecto. En [Credenciales](https://console.cloud.google.com/apis/credentials) crea una clave y restríngela a esa API. Si la limitas a Android usa el paquete y la huella SHA-1 que muestra la app. No compartas la clave.
+2. En **Alertas**, escribe tu @usuario o pega el enlace del directo. La búsqueda por canal solo detecta directos públicos ya visibles y hace hasta seis búsquedas por sesión. Si hay demora, varios directos o un evento programado, usa el enlace exacto del video. Las búsquedas consumen cuota. La clave RTMPS de emisión se queda en Gaming o Cámara.
+3. Para comprobar un chat público ya activo sin emitir video desde la app, toca **Probar chat real · 90 s**. Espera **Chat conectado** y envía `!voz Hola Ale` desde YouTube. La prueba se escucha solo en el teléfono y muestra el aviso en la vista previa. Descarta el historial, conserva tus bloqueos y fuerza la lectura con comando por seguridad. Editar los ajustes o cambiar de pestaña la detiene. Si todavía no tienes un chat activo, usa los ejemplos locales.
+4. Para salir en vivo activa **Activar alertas** y **Leer el chat en voz alta**. Para escucharlo tú también activa **Escuchar también en el teléfono** con audífonos. En **Gaming** empieza con un solo destino YouTube a 480p. Al volver a la app revisa el estado de **Comunidad**. Si falla el chat, revisa los permisos o la cuota antes de cambiar los ajustes de video.
+5. Los Super Chats, Super Stickers, membresías y regalos virtuales dependen de los [eventos que entregue YouTube](https://developers.google.com/youtube/data/reference/rest/v3/liveChatMessages) para ese directo. Un combo con el mismo identificador genera una sola alerta. Las joyas se muestran sin convertirlas a dinero. No se necesita una cuenta de StreamElements para los eventos de YouTube. Las aportaciones externas son opcionales.
 
 ## Puesta en marcha
 
@@ -12,7 +20,7 @@ En **Alertas**, toca **Probar aporte** o **Probar chat**. Los ejemplos se reprod
 
 ## Qué necesita cada fuente
 
-- **YouTube.** Crea o selecciona tu proyecto en [Google Cloud](https://console.cloud.google.com/), habilita [YouTube Data API v3](https://console.cloud.google.com/apis/library/youtube.googleapis.com) y crea una [clave API](https://console.cloud.google.com/apis/credentials) restringida al servicio. En StreamTotal, pega esa clave y el enlace público del video en vivo programado, no el enlace del canal. Actualiza el enlace en cada emisión. Los chats privados o exclusivos requieren autorización adicional y no están incluidos. La consulta periódica consume cuota. Si ves el error 403, revisa permisos, cuota y disponibilidad del chat.
+- **YouTube.** Crea o selecciona tu proyecto en [Google Cloud](https://console.cloud.google.com/), habilita [YouTube Data API v3](https://console.cloud.google.com/apis/library/youtube.googleapis.com) y crea una [clave API](https://console.cloud.google.com/apis/credentials) restringida al servicio. Utiliza el @canal para buscar el directo o el enlace específico de cada emisión. Los chats privados o exclusivos requieren autorización adicional y no están incluidos. La consulta periódica consume cuota. Si ves el error 403, revisa permisos, cuota y disponibilidad del chat.
 - **Facebook Live.** Usa el identificador numérico del video y un token de página autorizado para consultar [comentarios del directo](https://developers.facebook.com/docs/graph-api/reference/live-video/comments/). Esta fuente solo incorpora comentarios. No verifica Estrellas.
 - **StreamElements.** Configura tu página de aportes en [StreamElements](https://streamelements.com/dashboard), comparte ese enlace con tus espectadores y conecta el JWT del canal adecuado. El JWT es una credencial privada. StreamTotal se suscribe a [channel.tips](https://docs.streamelements.com/websockets/topics/channel-tips) y solo presenta aportes con estado exitoso y moderación permitida. No administra cobros ni saldos. La aplicación tampoco habilita la monetización de YouTube.
 - **TikTok.** Se mantiene el envío de video con servidor y clave externos. No se conecta al chat ni a los regalos nativos de TikTok.

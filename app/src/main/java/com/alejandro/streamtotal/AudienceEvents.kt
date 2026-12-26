@@ -69,6 +69,8 @@ internal data class AudienceEvent(
 ) {
     fun words(): String = when {
         !support -> "$author dice. $message"
+        kind == "Regalo de YouTube" -> "Gracias, $author, por tu regalo. $message"
+        kind == "Membresías regaladas" -> "Gracias, $author, por regalar $amount."
         amount.isNotBlank() -> "Gracias, $author, por tu aporte de $amount. $message"
         else -> "Gracias por tu apoyo, $author. $message"
     }
@@ -79,15 +81,30 @@ internal fun youtubeEvent(item: JSONObject): AudienceEvent? {
     val id = item.optString("id").takeIf { it.isNotBlank() } ?: return null
     val sender = item.optJSONObject("authorDetails")?.optString("displayName").orEmpty()
     val type = snippet.optString("type")
-    val paid = snippet.optJSONObject("superChatDetails") ?: snippet.optJSONObject("superStickerDetails")
+    val paid = snippet.optJSONObject(if (type == "superChatEvent") "superChatDetails" else "superStickerDetails")
     return when (type) {
         "textMessageEvent" -> AudienceEvent("yt:$id", "YouTube", sender,
             snippet.optJSONObject("textMessageDetails")?.optString("messageText") ?: snippet.optString("displayMessage"))
         "superChatEvent", "superStickerEvent" -> if (paid == null) null else
             AudienceEvent("yt:$id", if (type == "superChatEvent") "Super Chat" else "Super Sticker",
                 sender, paid.optString("userComment"), paid.optString("amountDisplayString"), true)
-        "newSponsorEvent", "memberMilestoneChatEvent", "membershipGiftingEvent" ->
-            AudienceEvent("yt:$id", if (type == "membershipGiftingEvent") "Membresías regaladas" else "Miembro de YouTube",
+        "giftEvent" -> {
+            val gift = snippet.optJSONObject("giftDetails") ?: return null
+            val count = gift.optInt("comboCount", 1).coerceAtLeast(1)
+            val name = gift.optString("giftName").ifBlank { gift.optString("altText") }
+            val jewels = gift.optLong("jewelsAmount")
+            AudienceEvent("yt:$id", "Regalo de YouTube", sender,
+                if (count > 1) "$name × $count" else name,
+                if (jewels > 0) "$jewels joyas" else "", true)
+        }
+        "membershipGiftingEvent" -> {
+            val count = snippet.optJSONObject("membershipGiftingDetails")?.optInt("giftMembershipsCount") ?: return null
+            if (count < 1) return null
+            AudienceEvent("yt:$id", "Membresías regaladas", sender, "",
+                if (count == 1) "1 membresía" else "$count membresías", true)
+        }
+        "newSponsorEvent", "memberMilestoneChatEvent" ->
+            AudienceEvent("yt:$id", "Miembro de YouTube",
                 sender, snippet.optJSONObject("memberMilestoneChatDetails")?.optString("userComment").orEmpty(), support = true)
         else -> null
     }

@@ -4,6 +4,7 @@ import android.content.SharedPreferences
 import android.os.SystemClock
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -54,9 +55,14 @@ internal fun AlertsStudio(prefs: SharedPreferences, back: () -> Unit) {
     var preview by remember { mutableStateOf<AlertDirector?>(null) }
     var demo by remember { mutableStateOf(AudienceStatus()) }
     var checking by remember { mutableStateOf(false) }
+    var listening by remember { mutableStateOf(false) }
+    var details by remember { mutableStateOf(false) }
+    var seconds by remember { mutableIntStateOf(0) }
+    val fingerprint = remember { signingFingerprint(context)?.chunked(2)?.joinToString(":") }
+    val validYoutube = youtubeTarget(o.youtube) != null && o.googleKey.isNotBlank()
     var diagnostics by remember { mutableStateOf(emptyMap<String,String>()) }
     val sources = remember(o) { listOfNotNull(
-        if (videoId(o.youtube) != null && o.googleKey.isNotBlank()) "YouTube" else null,
+        if (validYoutube) "YouTube" else null,
         if (o.facebook.matches(Regex("[0-9]{4,32}")) && o.pageToken.isNotBlank()) "Facebook" else null,
         if (o.elements.isNotBlank()) "StreamElements" else null
     ) }
@@ -64,12 +70,13 @@ internal fun AlertsStudio(prefs: SharedPreferences, back: () -> Unit) {
         o = value
         value.save(prefs)
         checking = false
+        listening = false
         diagnostics = emptyMap()
     }
     DisposableEffect(Unit) { onDispose { preview?.close() } }
     LaunchedEffect(checking) {
         if (!checking) return@LaunchedEffect
-        val feed = AudienceFeeds(o, {}, {}, { name, msg -> diagnostics = diagnostics + (name to msg) })
+        val feed = AudienceFeeds(context.applicationContext, o, {}, {}, { name, msg -> diagnostics = diagnostics + (name to msg) })
         try {
             feed.start()
             delay(14_000)
@@ -78,10 +85,33 @@ internal fun AlertsStudio(prefs: SharedPreferences, back: () -> Unit) {
             checking = false
         }
     }
-    fun test(paid: Boolean) {
+    LaunchedEffect(listening) {
+        if (!listening) return@LaunchedEffect
         preview?.close()
         demo = AudienceStatus()
-        val sample = if (paid) AudienceEvent("demo", "PRUEBA · APORTE", "Andrea", "¡Vamos, Ale! Saludos desde Izalco.", "2 USD", true)
+        val local = o.copy(elements = "", facebook = "", pageToken = "", commandOnly = true, readChat = true, showChat = true)
+        val player = AlertDirector(context, local, AlertMixer(), null) { demo = it }
+        preview = player
+        val feed = AudienceFeeds(context.applicationContext, local, player::receive, player::retract) { name, msg ->
+            diagnostics = diagnostics + (name to msg)
+        }
+        try {
+            seconds = 90
+            feed.start()
+            while (seconds > 0) { delay(1000L); seconds-- }
+        } finally {
+            feed.close()
+            player.close()
+            if (preview === player) preview = null
+            listening = false
+            demo = AudienceStatus()
+        }
+    }
+    fun test(paid: Boolean, gift: Boolean = false) {
+        preview?.close()
+        demo = AudienceStatus()
+        val sample = if (gift) AudienceEvent("demo", "Regalo de YouTube", "Luis", "Flor de prueba", "10 joyas", true)
+            else if (paid) AudienceEvent("demo", "PRUEBA · SUPER CHAT", "Andrea", "¡Vamos, Ale! Saludos desde Izalco.", "2 USD", true)
             else AudienceEvent("demo", "PRUEBA · CHAT", "Mario", "!voz ¡Qué buen partido, Ale!")
         preview = AlertDirector(context, o.copy(readChat = true, commandOnly = false, blocked = ""),
             AlertMixer(), null) { demo = it }.also { it.receive(sample) }
@@ -103,18 +133,64 @@ internal fun AlertsStudio(prefs: SharedPreferences, back: () -> Unit) {
                     art.draw(drawContext.canvas.nativeCanvas, cue ?: idle, if (cue == null) 900L else now, size.width, size.height)
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { test(true) }, modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFCAFAED),contentColor = night)) { Text("Probar aporte") }
-                    Button(onClick = { test(false) }, modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE5DFFF),contentColor = night)) { Text("Probar chat") }
+                    Button(onClick = { test(true) }, enabled = !listening, modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFCAFAED),contentColor = night)) { Text("Super Chat") }
+                    Button(onClick = { test(false) }, enabled = !listening, modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE5DFFF),contentColor = night)) { Text("Chat") }
                 }
-                Text("Pruebas locales con mensajes de ejemplo. No envían dinero ni inician un directo.",
+                Button(onClick = { test(true, true) }, enabled = !listening, modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = purple)) { Text("Probar regalo de YouTube") }
+                Text(if (listening) "Prueba con el chat real. Solo se escucha en este teléfono."
+                    else "Estos tres ejemplos no envían dinero ni inician un directo.",
                     color = Color(0xFFE4DDF7), style = MaterialTheme.typography.bodySmall)
                 if (demo.voiceHint.isNotEmpty()) Text(demo.voiceHint, color = Color(0xFFFFD6AB))
             }
         }
-        AlertSection("Durante el directo") {
+        AlertSection("YouTube · conectar el chat") {
             StudioToggle("Activar alertas", o.enabled, true) { save(o.copy(enabled=it)) }
+            Text("1  ·  Usa el enlace del video o escribe tu @canal para buscar el directo público automáticamente.",
+                style = MaterialTheme.typography.bodySmall, color = grey)
+            Field("Enlace del video o @canal", o.youtube) { save(o.copy(youtube=it)) }
+            if (o.youtube.isNotBlank() && youtubeTarget(o.youtube) == null)
+                Text("Revisa el enlace o escribe el usuario con @.", color = Color(0xFFA62349))
+            if (youtubeTarget(o.youtube)?.let { it.video == null } == true)
+                Text("Busca hasta 6 veces al iniciar. Si hay varios directos usa el enlace exacto.", color = grey, style = MaterialTheme.typography.bodySmall)
+            Text("2  ·  Pega tu clave de YouTube Data API v3. La clave de emisión se usa solo en Gaming o Cámara.",
+                style = MaterialTheme.typography.bodySmall, color = grey)
+            Field("Clave API de Google",o.googleKey,true) { save(o.copy(googleKey=it)) }
+            TextButton(onClick = { details = !details }) { Text(if (details) "Ocultar instrucciones" else "Cómo conseguir mi clave") }
+            if (details) {
+                Text("Elige un proyecto de Google Cloud o crea uno. Habilita la API y luego entra en Credenciales → Crear credenciales → Clave de API.",
+                    style = MaterialTheme.typography.bodySmall, color = grey)
+                HelpLink("1. Activar YouTube Data API v3", "https://console.cloud.google.com/apis/library/youtube.googleapis.com")
+                HelpLink("2. Crear o restringir clave", "https://console.cloud.google.com/apis/credentials")
+                Text("Restringe la clave a YouTube Data API v3. Para limitarla a esta app de Android, copia estos datos. Guarda tu clave en privado.",
+                    style = MaterialTheme.typography.bodySmall, color = grey)
+                SelectionContainer {
+                    Column {
+                        Text(context.packageName, style = MaterialTheme.typography.bodySmall)
+                        if (fingerprint != null) Text("SHA-1  ·  $fingerprint", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+            Text("3  ·  Con un directo público activo, inicia la prueba. Cuando diga «Chat conectado», envía !voz Hola Ale desde YouTube. Se leerá aquí con los filtros activos.",
+                style = MaterialTheme.typography.bodySmall, color = grey)
+            Button(onClick = {
+                if (!listening) diagnostics = emptyMap()
+                listening = !listening
+            }, enabled = validYoutube && !checking, modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.buttonColors(containerColor = if (listening) Color(0xFFA62349) else purple)) {
+                Text(if (listening) "Detener prueba · $seconds s" else "Probar chat real · 90 s")
+            }
+            diagnostics["YouTube"]?.let { Text(it, color = grey) }
+            if (listening) Text("Solo en este teléfono. Mira la animación arriba. Puedes detener la prueba cuando quieras.", color = grey, style = MaterialTheme.typography.bodySmall)
+            if (validYoutube && (!o.enabled || !o.readChat))
+                Text("Para escuchar el chat al transmitir, activa las alertas y la lectura de chat.", style = MaterialTheme.typography.bodySmall, color = grey)
+            StudioToggle("Leer el chat en voz alta", o.readChat, true) { save(o.copy(readChat=it)) }
+            Text("YouTube envía los Super Chats, stickers, membresías y regalos disponibles en tu directo. No necesitas StreamElements para estos avisos.",
+                color = grey, style = MaterialTheme.typography.bodySmall)
+        }
+        AlertSection("Durante el directo") {
             Text(if (sources.isEmpty()) "Configura al menos una fuente abajo. La clave de transmisión no incluye el chat."
                 else "Fuentes configuradas · " + sources.joinToString(), color = grey, style = MaterialTheme.typography.bodySmall)
             StudioToggle("Música de agradecimiento", o.music, true) { save(o.copy(music=it)) }
@@ -128,7 +204,6 @@ internal fun AlertsStudio(prefs: SharedPreferences, back: () -> Unit) {
                 onValueChangeFinished = { o.save(prefs) })
         }
         AlertSection("Chat y moderación") {
-            StudioToggle("Leer el chat en voz alta", o.readChat, true) { save(o.copy(readChat=it)) }
             StudioToggle("Mostrar mensajes en el video", o.showChat, true) { save(o.copy(showChat=it)) }
             StudioToggle("Solo mensajes con !voz", o.commandOnly, o.showChat || o.readChat) { save(o.copy(commandOnly=it)) }
             Text("Ejemplo  ·  !voz Saludos desde Sonsonate. El contenido se comparte con todos los destinos. Las aportaciones tienen prioridad.",
@@ -137,15 +212,6 @@ internal fun AlertsStudio(prefs: SharedPreferences, back: () -> Unit) {
                 label = { Text("Palabras bloqueadas, separadas por comas") }, shape = RoundedCornerShape(14.dp))
             Text("Se filtran enlaces, repeticiones y números largos. Revisa tus filtros antes de activar la lectura pública.",
                 style = MaterialTheme.typography.bodySmall, color = grey)
-        }
-        AlertSection("YouTube · chat y Super Chat") {
-            Text("Programa tu directo y pega su enlace público. Cambia el enlace en cada emisión. Se necesita una clave de YouTube Data API v3.",
-                style = MaterialTheme.typography.bodySmall, color = grey)
-            Field("Enlace o ID del video", o.youtube) { save(o.copy(youtube=it)) }
-            if (o.youtube.isNotBlank() && videoId(o.youtube) == null) Text("Usa el enlace del video, no el del canal.", color = Color(0xFFA62349))
-            Field("Clave API de Google",o.googleKey,true) { save(o.copy(googleKey=it)) }
-            HelpLink("Abrir YouTube Data API v3", "https://console.cloud.google.com/apis/library/youtube.googleapis.com")
-            HelpLink("Gestionar credenciales de Google", "https://console.cloud.google.com/apis/credentials")
         }
         AlertSection("Aportes · StreamElements") {
             Text("Conecta tu canal y configura tu página de aportes en StreamElements. Copia el JWT de ese canal. Solo se anuncian aportes aprobados y completados.",
@@ -163,7 +229,7 @@ internal fun AlertsStudio(prefs: SharedPreferences, back: () -> Unit) {
         AlertSection("Comprobar conexiones") {
             Text("Los cambios se guardan cifrados en este teléfono. Cada consulta va al proveedor correspondiente. No compartas tokens ni claves.",
                 style = MaterialTheme.typography.bodySmall, color = grey)
-            Button(onClick = { diagnostics = emptyMap(); checking = true }, enabled = !checking && sources.isNotEmpty(),
+            Button(onClick = { diagnostics = emptyMap(); checking = true }, enabled = !checking && !listening && sources.isNotEmpty(),
                 modifier = Modifier.fillMaxWidth()) { Text(if (checking) "Comprobando…" else "Probar conexiones sin transmitir") }
             diagnostics.forEach { (source, detail) -> Text("$source · $detail", color = grey) }
             TextButton(onClick = { save(o.copy(youtube="",googleKey="",facebook="",pageToken="",elements="",enabled=false)) }) {
