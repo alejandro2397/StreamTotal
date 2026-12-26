@@ -210,4 +210,97 @@ class GamingTest {
         repeat(300) { rate.sample(false,true) }
         assertEquals(light.bitrate,rate.target)
     }
+
+    @Test fun markersKeepFirstOriginAndRejectOfflineOrAccidentalDoubleTaps() {
+        val journal = BroadcastLog(gamingProfile("360p"))
+        val live = GamingState(running = true,bitrate = 1_000_000)
+        journal.mark(500)
+        assertNull(journal.finish(500))
+        journal.update(live,1_000)
+        journal.mark(6_000)
+        journal.mark(7_000)
+        journal.update(live.copy(bitrate = 0),9_000)
+        journal.mark(11_000)
+        journal.update(live.copy(retries = 2),15_000)
+        journal.mark(17_000)
+        val report = requireNotNull(journal.finish(19_000))
+        assertEquals(listOf(5L,16L), report.marks)
+        assertEquals(18L,report.seconds)
+        assertEquals(2,report.retries)
+        assertTrue(report.strained)
+        assertEquals(report,BroadcastReview.decode(report.encode()))
+        assertTrue(report.timestamps().contains("00:00:16"))
+        assertNull(BroadcastReview.decode("corrupt"))
+        assertNull(BroadcastReview.decode(null))
+    }
+
+    @Test fun fpsSamplesAreIndependentOfDestinationsAndQuietScreensAreNotNetworkLoss() {
+        val journal = BroadcastLog(gamingProfile("480p"))
+        val live = GamingState(running = true,bitrate = 1_000_000)
+        journal.fps(1)
+        repeat(30) { journal.update(live,it.toLong()) }
+        repeat(5) { journal.fps(14) }
+        repeat(10) { journal.fps(30) }
+        val report = requireNotNull(journal.finish(20_000))
+        assertEquals(15,report.samples)
+        assertTrue(report.lowFps)
+        assertFalse(report.strained)
+        journal.update(live.copy(audioDrops=1),21_000)
+        assertTrue(requireNotNull(journal.finish(22_000)).strained)
+    }
+
+    @Test fun reviewLimitsMarkersAndNeverStoresProviderText() {
+        val journal = BroadcastLog(gamingProfile("480p"))
+        journal.update(GamingState("private",true,100_000L,outputs=listOf(OutputState("hidden"))),0)
+        repeat(40) { journal.mark(it*4000L) }
+        val review = requireNotNull(journal.finish(200_000))
+        assertEquals(30,review.marks.size)
+        assertFalse("private" in review.encode())
+        assertFalse("hidden" in review.encode())
+    }
+
+    @Test fun outputMeterSupportsBothChannelsFrameBoundsAndMute() {
+        val mixer = AlertMixer()
+        val pcm = byteArrayOf(-1,127,0,0,0,-128,-1,127)
+        mixer.mixOutput(pcm,2,4)
+        assertEquals(32768,mixer.takePeak())
+        assertEquals(0,mixer.takePeak())
+        mixer.muteOutput = true
+        mixer.mixOutput(pcm,2,4)
+        assertEquals(0,mixer.takePeak())
+        assertEquals(0,peak16(pcm,2,4))
+        assertEquals(32767,peak16(pcm,0,2))
+        assertEquals(0,peak16(pcm,0,1))
+        assertEquals(0f,gain(-1),0f)
+        assertEquals(1f,gain(113),0f)
+        assertEquals(.35f,gain(35),.001f)
+    }
+
+    @Test fun silentChatIsOptInAndVoiceCommandStillUsesModeration() {
+        val options = AlertOptions(showChat=true,readChat=true,blocked="prohibido")
+        val regular = AudienceEvent("1","YouTube","Ale","Hola")
+        assertFalse(AlertQueue(options).add(regular))
+        assertFalse(AlertQueue(options.copy(showChat=false,silentChat=true)).add(regular))
+        val q = AlertQueue(options.copy(silentChat=true))
+        assertTrue(q.add(regular))
+        assertTrue(q.add(regular.copy(id="2",message="!VOZ Dale")))
+        assertFalse(q.add(regular.copy(id="3",message="prohibido")))
+        assertFalse(requireNotNull(q.next()).allowSpeech)
+        val command = requireNotNull(q.next())
+        assertTrue(command.allowSpeech)
+        assertEquals("Dale",command.message)
+    }
+
+    @Test fun staleCommentsExpireButSupportKeepsPriority() {
+        var now = 0L
+        val q = AlertQueue(AlertOptions(gameChat=true,commandOnly=false)) { now }
+        val chat = AudienceEvent("1","YouTube","Luz","Vamos")
+        assertTrue(q.add(chat))
+        assertTrue(q.add(chat.copy(id="2",support=true)))
+        now = 15_000L
+        assertTrue(q.add(chat.copy(id="3")))
+        assertTrue(requireNotNull(q.next()).support)
+        assertEquals("3",q.next()?.id)
+        assertNull(q.next())
+    }
 }

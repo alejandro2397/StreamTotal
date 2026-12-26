@@ -24,7 +24,7 @@ En **Alertas**, toca **Super Chat**, **Chat** o **Probar regalo de YouTube**. Lo
 2. En directo, arrastra el logo. Se acopla al borde más cercano y recuerda la altura para cada orientación. Morado indica envío, ámbar falta de datos, rosa salida silenciada y verde que se envían datos y además el video consultado figura en vivo y público. Toca el logo para abrir. La flecha, tocar fuera o esperar 12 segundos lo minimizan.
 3. **Silenciar** corta el audio de salida completo (juego, micrófono y avisos), sin apagar el micrófono del sistema ni el sonido local. **Activar audio** lo recupera. **Pausar avisos** y **Saltar** aparecen si activaste las alertas. **Finalizar directo** pide confirmar.
 4. En Alertas, activa las alertas y configura YouTube. En **Chat y moderación** elige **Ver comentarios al jugar** para la burbuja o **Incluir comentarios en el video** para imprimirlos en la señal. Android puede capturar los controles y comentarios superpuestos si compartes toda la pantalla. Usa una vista para evitar duplicados. La lectura en voz alta es independiente.
-5. Elige una esquina y 3, 5 u 8 segundos. Comprueba el resultado con **Probar comentario en la esquina**. Si quieres mensajes normales desactiva **Solo mensajes con !voz**. Usa los filtros antes de emitir. Con el chat muy activo se limita la cola y se priorizan los apoyos.
+5. Elige una esquina y 3, 5 u 8 segundos. Comprueba el resultado con **Probar comentario en la esquina**. Para ver mensajes normales sin que se lean, activa **Filtrar por !voz** y **Mostrar también el resto sin voz**. Si desactivas el filtro y activas la lectura, se oirán también los mensajes normales. Usa los filtros antes de emitir. Con el chat muy activo se limita la cola y se priorizan los apoyos.
 
 ## YouTube desde Android
 
@@ -67,3 +67,18 @@ La melodía de 2,4 segundos fue generada para esta aplicación con Sound como pi
 | [StreamYard](https://support.streamyard.com/hc/en-us/articles/37760002843924-Display-Viewer-Comments-On-Screen-with-StreamYard-s-Chat-Overlay) | Comentarios en pantalla | Mensajes opcionales y controles para omitirlos |
 
 Se usan las API de [chat de YouTube](https://developers.google.com/youtube/data/reference/rest/v3/liveChatMessages/list), [comentarios de Meta](https://developers.facebook.com/docs/graph-api/reference/live-video/comments/) y [StreamElements](https://docs.streamelements.com/websockets/topics/channel-tips). No necesitas instalar las demás aplicaciones de la tabla.
+
+## Gaming 0.5.0 · Preparar, jugar y revisar
+
+1. En **Gaming**, comprueba la red antes de empezar. La app consulta a Android si hay acceso a Internet, ahorro de batería o limitación térmica moderada o superior (Android 10 o más reciente). Es una comprobación local, sin prueba de velocidad. En un equipo con tirones, selecciona **Un destino** y **Usar modo ligero**. Deja la reconexión activa.
+2. En Android 10 o superior activa **Micrófono** y **Audio del juego**. Prueba **Destacar voz** (juego 35 %, voz 100 %) o ajusta ambas barras. **Original** restaura ambos al 100 %. Estos controles se aplican a la mezcla conjunta al iniciar la captura. Si apagas una fuente se usa el nivel normal de la fuente restante. Algunos juegos no permiten capturar su audio.
+3. Transmite una prueba no listada con movimiento y conversación. El medidor muestra picos aproximados de la mezcla local después de silenciar y antes de codificar. Escucha desde otro teléfono con audífonos y consulta el estado de la emisión en Studio. La comprobación de video público no marcará una emisión no listada como pública.
+4. Con el chat conectado, prueba un mensaje normal y otro con `!voz`. Los comentarios que esperan 15 segundos en la cola se descartan para mantener el chat reciente. Los aportes conservan prioridad y no caducan en esa cola.
+5. En la burbuja toca **Marcar** tras una buena jugada. Al terminar, abre **Última sesión de Gaming → Ver rendimiento y jugadas → Copiar tiempos**. Son hasta 30 marcas locales desde el primer envío, incluidas las reconexiones. Deja tres segundos entre marcas. Comprueba los tiempos en YouTube antes de recortar. No se crean clips ni se publica nada automáticamente.
+6. Compara reintentos, descartes de audio y video, congestión y muestras de fps entre pruebas. Se destaca una frecuencia baja cuando al menos cinco mediciones y un cuarto de las muestras quedan por debajo del 75 % del objetivo. Las pantallas estáticas también reducen los fps. Al terminar normalmente se reemplaza el resumen anterior en preferencias cifradas. Si Android mata el proceso antes del cierre puede perderse el resumen.
+
+### Referencias de diseño
+
+- [Novedades de interacción de YouTube Live](https://blog.youtube/news-and-events/live-streaming-updates-monetization-tools/) y [controles móviles de Streamlabs](https://streamlabs.com/mobile-app/) para la participación y el control durante la partida.
+- [Momentos destacados de YouTube](https://support.google.com/youtube/answer/4522163?hl=es) y [marcadores de Twitch](https://help.twitch.tv/s/article/creating-highlights-and-stream-markers?language=es_MX) para los tiempos de jugadas.
+- [Diagnóstico de YouTube](https://support.google.com/youtube/answer/2853835?hl=es) y [conexión de OBS](https://obsproject.com/kb/stream-connection-troubleshooting) para distinguir lo que el emisor puede observar de lo que recibe el público.

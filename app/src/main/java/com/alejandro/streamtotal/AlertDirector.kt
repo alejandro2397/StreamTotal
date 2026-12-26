@@ -102,7 +102,7 @@ internal class AlertDirector(
         active = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 if (!preview) delay(if (event.support) 700L else 2000L)
-                val read = if (event.support) options.readSupport else options.readChat
+                val read = if (event.support) options.readSupport else options.readChat && event.allowSpeech
                 val speech = if (read && options.volume > 0) {
                     val voice = narrator ?: LocalNarrator(app).also { narrator = it }
                     voice.render(event.words())

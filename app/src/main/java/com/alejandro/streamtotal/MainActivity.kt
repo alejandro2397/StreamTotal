@@ -517,6 +517,7 @@ private fun StudioScreen() {
                 }
             )
             "🎮 GAMING" -> GamingPanel(
+                prefs = prefs,
                 running = gaming.running,
                 transport = gaming,
                 status = if (gaming.running) gaming.status else gamingNotice ?: gaming.status,
@@ -723,6 +724,7 @@ private fun LivePanel(
 
 @Composable
 private fun GamingPanel(
+    prefs: android.content.SharedPreferences,
     running: Boolean,
     transport: GamingState,
     status: String,
@@ -821,8 +823,15 @@ private fun GamingPanel(
                         "${transport.encodedFps}/$targetFps fps" else "Objetivo $targetFps fps"
                     Text("$quality  ·  $speed  ·  " + if (running) "Subida total $bitrate" else "Video adaptable",
                         color = Color(0xFFE7E4FF), style = MaterialTheme.typography.bodyMedium)
+                    if (running) {
+                        val muted by ScreenStreamService.muted.collectAsState()
+                        LiveTools(transport.sending, muted == false)
+                    } else Preflight(quality == "360p",dual,micEnabled || (audioEnabled && Build.VERSION.SDK_INT >= 29)) {
+                        onQuality("360p")
+                    }
                 }
             }
+            if (!running) LastBroadcast(prefs)
             if (running) {
                 val muted by ScreenStreamService.muted.collectAsState()
                 if (muted == true) Button(onClick = { ScreenStreamService.toggleSound() },
@@ -868,6 +877,7 @@ private fun GamingPanel(
                     }, style = MaterialTheme.typography.bodySmall, color = Color.DarkGray)
                     StudioToggle("Micrófono", micEnabled, !running, onMic)
                     if (Build.VERSION.SDK_INT >= 29) StudioToggle("Audio del juego", audioEnabled, !running, onAudio)
+                    if (Build.VERSION.SDK_INT >= 29 && micEnabled && audioEnabled) AudioBalance(prefs,running)
                     StudioToggle("Reconexión automática", autoReconnect, !running, onAutoReconnect)
                     if (!running) BubblePreview()
                     if (!running && !Settings.canDrawOverlays(context)) {
@@ -1125,6 +1135,7 @@ private fun BubblePreview() {
                         PadAction.ALERTS -> { paused = !paused; if (paused) "Avisos en pausa" else "Avisos activos" }
                         PadAction.GAME -> "Durante el directo abrirá Free Fire si está instalado."
                         PadAction.SKIP -> "Se omitiría el aviso actual."
+                        PadAction.MARK -> "Guardará el tiempo de la jugada en el resumen al terminar."
                         PadAction.HIDE, PadAction.END -> { expanded = false; "" }
                     }
                 }

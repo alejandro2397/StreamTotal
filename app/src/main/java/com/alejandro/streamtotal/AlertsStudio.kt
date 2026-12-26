@@ -284,8 +284,15 @@ internal fun AlertsStudio(prefs: SharedPreferences, back: () -> Unit) {
                 }
                 if (!o.enabled) Text("Activa las alertas para usar los comentarios.", color = Color(0xFFA62349))
             }
-            StudioToggle("Solo mensajes con !voz", o.commandOnly, o.gameChat || o.showChat || o.readChat) { save(o.copy(commandOnly=it)) }
-            Text("Ejemplo  ·  !voz Saludos desde Sonsonate. Desactiva el filtro para admitir también los mensajes normales. La voz del chat se comparte con todos los destinos.",
+            StudioToggle("Filtrar por !voz", o.commandOnly, o.gameChat || o.showChat || o.readChat) { save(o.copy(commandOnly=it)) }
+            if (o.commandOnly && (o.gameChat || o.showChat)) {
+                StudioToggle("Mostrar también el resto sin voz", o.silentChat, true) { save(o.copy(silentChat=it)) }
+            }
+            Text(when {
+                !o.commandOnly -> "Entran todos los mensajes permitidos. Si activas la lectura, también se oirán en el directo."
+                o.silentChat && (o.gameChat || o.showChat) -> "Los comentarios normales aparecen sin sonido. Con la lectura activa, solo se leen los que empiezan por !voz."
+                else -> "Solo entran mensajes como «!voz Saludos desde Sonsonate». Las aportaciones se gestionan por separado."
+            },
                 style = MaterialTheme.typography.bodySmall, color = grey)
             OutlinedTextField(o.blocked, { save(o.copy(blocked=it.take(400))) }, modifier = Modifier.fillMaxWidth(),
                 label = { Text("Palabras bloqueadas, separadas por comas") }, shape = RoundedCornerShape(14.dp))

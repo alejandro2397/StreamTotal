@@ -49,6 +49,9 @@ class ScreenStreamService : Service() {
         internal val state = current.asStateFlow()
         // Only the active gaming session can expose a mute control.
         private var output: AlertMixer? = null
+        private var logbook: BroadcastLog? = null
+        internal fun markPlay() = logbook?.mark(SystemClock.elapsedRealtime()) ?: "Sin sesión"
+        internal fun takePeak() = output?.takePeak() ?: 0
         private val silent = MutableStateFlow<Boolean?>(null)
         internal val muted = silent.asStateFlow()
         internal fun toggleSound() {
@@ -146,11 +149,15 @@ class ScreenStreamService : Service() {
             val screen = ScreenSource(applicationContext, capture, object : MediaProjection.Callback() {
                 override fun onStop() = event { finish("Android detuvo la captura de pantalla") }
             })
-            val options = alertOptions(securePreferences(applicationContext))
+            val prefs = securePreferences(applicationContext)
+            val options = alertOptions(prefs)
             val mixer = AlertMixer()
             val input = when {
                 internal && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ->
-                    if (mic) MixAudioSource(capture) else InternalAudioSource(capture)
+                    if (mic) MixAudioSource(capture).apply {
+                        internalVolume = gain(prefs.getInt(GAME_LEVEL, 100))
+                        microphoneVolume = gain(prefs.getInt(VOICE_LEVEL, 100))
+                    } else InternalAudioSource(capture)
                 mic -> MicrophoneSource()
                 options.enabled -> SilenceAudioSource()
                 else -> NoAudioSource()
@@ -163,6 +170,8 @@ class ScreenStreamService : Service() {
             val encoder = MultiStream(applicationContext, checkers, null, null, null, screen, audio)
             stream = encoder
             val video = gamingProfile(intent.getStringExtra(EXTRA_QUALITY))
+            val journal = BroadcastLog(video)
+            logbook = journal
             val light = video.height == 360
             if (!encoder.prepareVideo(width = video.width, height = video.height,
                     bitrate = initialRate(video.bitrate, count == 2), fps = video.fps, iFrameInterval = 2) ||
@@ -175,6 +184,7 @@ class ScreenStreamService : Service() {
             encoder.setTimestampMode(TimestampMode.CLOCK, TimestampMode.BUFFER)
             encoder.setFpsListener { count ->
                 event {
+                    journal.fps(count)
                     fps = count.coerceAtLeast(0)
                     fpsAt = SystemClock.elapsedRealtime()
                 }
@@ -189,6 +199,7 @@ class ScreenStreamService : Service() {
                 stopOne = { index -> worker.execute { runCatching { encoder.stopStream(MultiType.RTMP, index) } } },
                 report = { next ->
                     if (session === this) {
+                        journal.update(next, SystemClock.elapsedRealtime())
                         alerts?.connection(next.sending)
                         if (next.running) {
                             val recent = fps?.takeIf { SystemClock.elapsedRealtime() - fpsAt < 3000L && next.sending }
@@ -248,6 +259,11 @@ class ScreenStreamService : Service() {
     }
 
     private fun cleanup() {
+        val review = logbook?.finish(SystemClock.elapsedRealtime())
+        logbook = null
+        if (review != null) runCatching {
+            securePreferences(applicationContext).edit().putString(LAST_REVIEW, review.encode()).apply()
+        }
         output = null
         silent.value = null
         val previous = session

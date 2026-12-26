@@ -24,7 +24,8 @@ internal data class AlertOptions(
     val gameChat: Boolean = false,
     val corner: Int = 0,
     val chatSeconds: Int = 5,
-    val checkVideo: Boolean = false
+    val checkVideo: Boolean = false,
+    val silentChat: Boolean = false
 ) {
     fun save(p: SharedPreferences) {
         p.edit().putBoolean("alerts", enabled).putBoolean("jingle", music)
@@ -35,7 +36,8 @@ internal data class AlertOptions(
             .putString("ytVideo", youtube).putString("ytData", googleKey)
             .putString("fbVideo", facebook).putString("fbRead", pageToken)
             .putString("seTips", elements).putBoolean("gameChat",gameChat)
-            .putInt("chatCorner",corner).putInt("chatSeconds",chatSeconds).putBoolean("checkVideo",checkVideo).apply()
+            .putInt("chatCorner",corner).putInt("chatSeconds",chatSeconds).putBoolean("checkVideo",checkVideo)
+            .putBoolean("silentChat",silentChat).apply()
     }
     override fun toString() = "AlertOptions(redacted)"
 }
@@ -50,7 +52,7 @@ internal fun alertOptions(p: SharedPreferences) = AlertOptions(
     p.getString("fbVideo","").orEmpty().trim(), p.getString("fbRead","").orEmpty().trim(),
     p.getString("seTips","").orEmpty().trim(),
     p.getBoolean("gameChat", false), p.getInt("chatCorner",0).coerceIn(0,3),
-    p.getInt("chatSeconds",5).coerceIn(3,8), p.getBoolean("checkVideo",false)
+    p.getInt("chatSeconds",5).coerceIn(3,8), p.getBoolean("checkVideo",false), p.getBoolean("silentChat",false)
 )
 
 internal fun videoId(value: String): String? {
@@ -72,7 +74,8 @@ internal fun videoId(value: String): String? {
 
 internal data class AudienceEvent(
     val id: String, val kind: String, val author: String, val message: String,
-    val amount: String = "", val support: Boolean = false
+    val amount: String = "", val support: Boolean = false,
+    val allowSpeech: Boolean = true, val queuedAt: Long = 0L
 ) {
     fun words(): String = when {
         !support -> "$author dice. $message"
@@ -138,7 +141,7 @@ internal fun elementsEvent(row: JSONObject): AudienceEvent? {
 }
 
 // Only providers create paid events. Neither chat text nor a nickname can upgrade a message.
-internal class AlertQueue(private val options: AlertOptions) {
+internal class AlertQueue(private val options: AlertOptions, private val clock: () -> Long = { System.nanoTime() / 1_000_000L }) {
     private val recent = linkedSetOf<String>()
     private val pending = mutableListOf<AudienceEvent>()
     private val blocked = options.blocked.lowercase(Locale.ROOT).split(',').map { it.trim() }.filter { it.isNotEmpty() }
@@ -148,20 +151,31 @@ internal class AlertQueue(private val options: AlertOptions) {
     private fun unsafe(s: String) = spam.containsMatchIn(s) || blocked.any { s.contains(it, true) }
     fun remove(id: String) { pending.removeAll { it.id == id } }
     fun clear() = pending.clear()
-    fun next() = pending.removeFirstOrNull()
+    private fun expire() {
+        val now = clock()
+        pending.removeAll { !it.support && now - it.queuedAt >= 15_000L }
+    }
+    fun next(): AudienceEvent? {
+        expire()
+        return pending.removeFirstOrNull()
+    }
     fun add(event: AudienceEvent): Boolean {
         if (!recent.add(event.id)) return false
         if (recent.size > 1000) recent.remove(recent.first())
         val sender = clean(event.author, 30).takeUnless { it.isBlank() || unsafe(it) } ?: "Alguien"
         var body = clean(event.message, 145)
         if (unsafe(body)) body = ""
+        expire()
+        val byVoice = body.startsWith("!voz ", true)
+        val speak = event.support || !options.commandOnly || byVoice
         if (!event.support) {
             if (!options.readChat && !options.showChat && !options.gameChat) return false
-            if (options.commandOnly && !body.startsWith("!voz ", true)) return false
-            if (body.startsWith("!voz ", true)) body = body.drop(5).trim()
+            if (!speak && !(options.silentChat && (options.gameChat || options.showChat))) return false
+            if (byVoice) body = body.drop(5).trim()
             if (body.isBlank() || pending.count { !it.support } >= 4 || pending.any { it.message.equals(body, true) }) return false
         }
-        val safe = event.copy(author = sender, message = body, amount = clean(event.amount, 28))
+        val safe = event.copy(author = sender, message = body, amount = clean(event.amount, 28),
+            allowSpeech = speak, queuedAt = clock())
         if (pending.size >= 20) {
             val index = pending.indexOfLast { !it.support }
             if (!event.support || index < 0) return false

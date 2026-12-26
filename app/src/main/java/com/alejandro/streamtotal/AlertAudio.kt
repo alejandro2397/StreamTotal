@@ -68,6 +68,12 @@ internal fun soundtrack(music: ShortArray, voice: ShortArray, volume: Int): Shor
 
 // Mix once into encoder input. No dependence on speaker-to-microphone pickup.
 internal class AlertMixer : CustomAudioEffect() {
+    @Volatile private var peak = 0
+    @Synchronized fun takePeak(): Int {
+        val value = peak
+        peak = 0
+        return value
+    }
     @Volatile var muteOutput = false
     @Volatile var muteOriginal = false
     @Volatile private var audio: ShortArray? = null
@@ -84,6 +90,8 @@ internal class AlertMixer : CustomAudioEffect() {
     fun mixOutput(buffer: ByteArray, start: Int, length: Int) {
         mix(buffer, start, length)
         if (muteOutput) buffer.fill(0, start, minOf(start + length, buffer.size))
+        val level = peak16(buffer, start, length)
+        synchronized(this) { peak = if (muteOutput) 0 else maxOf(peak,level) }
     }
 
     @Synchronized fun mix(buffer: ByteArray, start: Int, length: Int): ByteArray {

@@ -211,6 +211,7 @@ class FloatingControlService : Service() {
     private fun action(tap: PadAction) {
         when (tap) {
             PadAction.HIDE -> expand(false)
+            PadAction.MARK -> panel.notice(ScreenStreamService.markPlay())
             PadAction.SOUND -> {
                 ScreenStreamService.toggleSound()
                 panel.notice(if (ScreenStreamService.muted.value == true) "Directo sin audio" else "Audio activado")

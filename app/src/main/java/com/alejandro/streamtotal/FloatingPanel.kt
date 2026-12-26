@@ -67,6 +67,7 @@ private const val GAME = "M8 6 H16 Q20 6 21 12 L22 17 Q22 21 18 18 L15 15 H9 L6 
 private const val PAUSE = "M5 5 H9 V19 H5 Z M15 5 H19 V19 H15 Z"
 private const val RUN = "M6 4 L20 12 L6 20 Z"
 private const val SKIP = "M4 5 L15 12 L4 19 Z M19 5 V19"
+private const val MARK = "M12 2 L15 8.5 L22 9.5 L17 14.5 L18 22 L12 18 L6 22 L7 14.5 L2 9.5 L9 8.5 Z"
 private const val STOP = "M7 5 H17 Q19 5 19 7 V17 Q19 19 17 19 H7 Q5 19 5 17 V7 Q5 5 7 5"
 
 private class Symbol(context: Context) : View(context) {
@@ -129,7 +130,7 @@ private class Key(context: Context, onTap: () -> Unit) : LinearLayout(context) {
     }
 }
 
-internal enum class PadAction { HIDE, SOUND, GAME, ALERTS, SKIP, END }
+internal enum class PadAction { HIDE, SOUND, GAME, ALERTS, SKIP, MARK, END }
 
 internal class FloatingPanel(context: Context, alerts: Boolean, private val send: (PadAction) -> Unit) :
     LinearLayout(context) {
@@ -188,9 +189,10 @@ internal class FloatingPanel(context: Context, alerts: Boolean, private val send
         pair(actions,sound,game)
         if (alerts) pair(actions,pause,skip)
         val end = Key(context) { ask(true) }.apply {
-            style("Finalizar directo", STOP,rose,0xff422139.toInt())
+            style("Finalizar", STOP,rose,0xff422139.toInt())
         }
-        actions.addView(end,LayoutParams(-1,unit).apply { topMargin = gap })
+        val mark = Key(context) { send(PadAction.MARK) }.apply { style("Marcar",MARK,amber) }
+        pair(actions,mark,end)
         addView(actions,LayoutParams(-1,-2))
         confirm.orientation = VERTICAL
         confirm.visibility = GONE
