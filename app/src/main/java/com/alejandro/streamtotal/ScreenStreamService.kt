@@ -18,6 +18,7 @@ import android.os.SystemClock
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import com.pedro.common.ConnectChecker
+import com.pedro.encoder.TimestampMode
 import com.pedro.encoder.input.sources.audio.InternalAudioSource
 import com.pedro.encoder.input.sources.audio.MixAudioSource
 import com.pedro.encoder.input.sources.audio.MicrophoneSource
@@ -91,6 +92,8 @@ class ScreenStreamService : Service() {
     private inner class Session(private val reconnect: Boolean) {
         var projection: MediaProjection? = null
         private var stream: MultiStream? = null
+        private var fps: Int? = null
+        private var fpsAt = 0L
         private var alerts: AlertDirector? = null
         private val outputs = RtmpOutputs()
         private var count = 0
@@ -160,13 +163,23 @@ class ScreenStreamService : Service() {
             val encoder = MultiStream(applicationContext, checkers, null, null, null, screen, audio)
             stream = encoder
             val video = gamingProfile(intent.getStringExtra(EXTRA_QUALITY))
+            val light = video.height == 360
             if (!encoder.prepareVideo(width = video.width, height = video.height,
-                    bitrate = initialRate(video.bitrate, count == 2), fps = video.fps) ||
-                !encoder.prepareAudio(44_100, true, 128_000, false, false)) {
+                    bitrate = initialRate(video.bitrate, count == 2), fps = video.fps, iFrameInterval = 2) ||
+                !encoder.prepareAudio(44_100, true, if (light) 96_000 else 128_000, false, false)) {
                 finish("No se pudo preparar el codificador. Prueba 480p")
                 return
             }
-            encoder.getGlInterface().setForceRender(true, 15)
+            // Match audio timestamps to captured sample counts, not scheduler jitter.
+            // Keep video on the normal monotonic clock for variable screen updates.
+            encoder.setTimestampMode(TimestampMode.CLOCK, TimestampMode.BUFFER)
+            encoder.setFpsListener { count ->
+                event {
+                    fps = count.coerceAtLeast(0)
+                    fpsAt = SystemClock.elapsedRealtime()
+                }
+            }
+            encoder.getGlInterface().setForceRender(true, if (light) 8 else 15)
             encoder.getGlInterface().setCameraOrientation(0)
             alerts = Audience.begin(applicationContext, options, mixer, encoder.getGlInterface())
             outputs.begin(applicationContext, options, urls, video.bitrate, reconnect, audio is NoAudioSource,
@@ -177,7 +190,10 @@ class ScreenStreamService : Service() {
                 report = { next ->
                     if (session === this) {
                         alerts?.connection(next.sending)
-                        if (next.running) publish(next) else {
+                        if (next.running) {
+                            val recent = fps?.takeIf { SystemClock.elapsedRealtime() - fpsAt < 3000L && next.sending }
+                            publish(next.copy(encodedFps = recent))
+                        } else {
                             current.value = next
                             finish(next.status)
                         }
@@ -211,9 +227,14 @@ class ScreenStreamService : Service() {
         }
     }
 
+    private var notifiedAt = 0L
     private fun publish(next: GamingState) {
         if (next == current.value) return
+        val previous = current.value
         current.value = next
+        val now = SystemClock.elapsedRealtime()
+        if (previous.status == next.status && now - notifiedAt < 5_000L) return
+        notifiedAt = now
         val text = if (next.sending) "${next.status} · ${next.rateText}" else next.status
         (getSystemService(NOTIFICATION_SERVICE) as NotificationManager)
             .notify(NOTIFICATION_ID, notification(text))

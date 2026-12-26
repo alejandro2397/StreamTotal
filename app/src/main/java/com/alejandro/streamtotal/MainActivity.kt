@@ -541,7 +541,7 @@ private fun StudioScreen() {
                     gamingNotice = null
                     prefs.edit().putBoolean("gamingDual", enabled).apply()
                     if (enabled) {
-                        gamingQuality = "480p"
+                        if (gamingQuality != "360p") gamingQuality = "480p"
                         gamingAutoReconnect = true
                         prefs.edit().putString("gamingQuality", gamingQuality)
                             .putBoolean("gamingAutoReconnect", true).apply()
@@ -816,7 +816,10 @@ private fun GamingPanel(
                         if (transport.backpressure) Text("Subida saturada · ajustando calidad", color = Color(0xFFFFDF98))
                         Text(transport.stats, color = Color(0xFFDED5FF),style = MaterialTheme.typography.bodySmall)
                     }
-                    Text("$quality  ·  30 fps  ·  " + if (running) "Subida total $bitrate" else "Video adaptable",
+                    val targetFps = gamingProfile(quality).fps
+                    val speed = if (running && transport.encodedFps != null)
+                        "${transport.encodedFps}/$targetFps fps" else "Objetivo $targetFps fps"
+                    Text("$quality  ·  $speed  ·  " + if (running) "Subida total $bitrate" else "Video adaptable",
                         color = Color(0xFFE7E4FF), style = MaterialTheme.typography.bodyMedium)
                 }
             }
@@ -853,13 +856,16 @@ private fun GamingPanel(
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Calidad y sonido", style = MaterialTheme.typography.titleMedium)
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("480p", "720p", "1080p").forEach { q ->
+                        listOf("360p", "480p", "720p", "1080p").forEach { q ->
                             FilterChip(selected = quality == q, enabled = !running,
-                                onClick = { onQuality(q) }, label = { Text(q) })
+                                onClick = { onQuality(q) }, label = { Text(if (q == "360p") "360p ligero" else q) })
                         }
                     }
-                    Text(if (dual) "Prueba 480p primero. Ambas plataformas comparten el video y cada una usa tu conexión de subida."
-                        else "El video se ajusta si baja tu velocidad de subida.", style = MaterialTheme.typography.bodySmall, color = Color.DarkGray)
+                    Text(when {
+                        dual -> "Cada destino usa tu subida. Si hay cortes, prueba primero con uno."
+                        quality == "360p" -> "Modo ligero · 24 fps. Menos detalle para reducir el trabajo del teléfono y el consumo de subida."
+                        else -> "Si el juego o el audio se traban, prueba 360p ligero con un solo destino."
+                    }, style = MaterialTheme.typography.bodySmall, color = Color.DarkGray)
                     StudioToggle("Micrófono", micEnabled, !running, onMic)
                     if (Build.VERSION.SDK_INT >= 29) StudioToggle("Audio del juego", audioEnabled, !running, onAudio)
                     StudioToggle("Reconexión automática", autoReconnect, !running, onAutoReconnect)

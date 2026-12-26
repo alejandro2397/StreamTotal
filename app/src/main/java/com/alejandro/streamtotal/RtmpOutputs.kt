@@ -16,6 +16,8 @@ internal class RtmpOutputs {
     private var monitor: PublicationMonitor? = null
     private var retries = 0
     private var droppedFrames = 0L
+    private var lostAudio = 0L
+    private var pressureSamples = 0
     private var backpressure = false
     private lateinit var rate: UploadRate
     private lateinit var applyRate: (Int) -> Unit
@@ -63,13 +65,15 @@ internal class RtmpOutputs {
         }
         retries = 0
         droppedFrames = 0L
+        lostAudio = 0L
+        pressureSamples = 0
         backpressure = false
         if (links.count { it.label == "YouTube" } == 1) {
             monitor = PublicationMonitor(context.applicationContext, options) { render() }
         }
         links.forEach { it.watch() }
         render()
-        main.postDelayed(checkRate, 2_000L)
+        main.postDelayed(checkRate, 1_000L)
     }
 
     fun clear() {
@@ -86,7 +90,7 @@ internal class RtmpOutputs {
         val check = monitor?.result?.takeIf { previous.youtubeSending }
         val extra = if (check == null) "" else " · " + check.label
         previous = previous.copy(status = previous.status + extra, publication = check, retries = retries,
-            droppedFrames = droppedFrames, backpressure = backpressure && previous.sending)
+            audioDrops = lostAudio, pressureSamples = pressureSamples, droppedFrames = droppedFrames, backpressure = backpressure && previous.sending)
         update(previous)
     }
 
@@ -97,13 +101,14 @@ internal class RtmpOutputs {
             val now = SystemClock.elapsedRealtime()
             val stale = active.map { it.expire(now) }.any { it }
             val congested = active.map { it.backlog() }.any { it }
-            val changed = stale || backpressure != congested || droppedFrames != previous.droppedFrames
+            if (congested) pressureSamples++
+            val changed = stale || congested || backpressure != congested || droppedFrames != previous.droppedFrames || lostAudio != previous.audioDrops
             backpressure = congested
             if (changed) render()
             val before = rate.target
             val next = rate.sample(congested, active.all { it.state.rate > 0L })
             if (before != next) runCatching { applyRate(next) }
-            main.postDelayed(this, 2_000L)
+            main.postDelayed(this, 1_000L)
         }
     }
 
@@ -116,6 +121,8 @@ internal class RtmpOutputs {
         private var failures = 0
         private var healthySince = 0L
         private var dropped = 0L
+        private var droppedAudio = 0L
+        private var pressure = UploadPressure()
         private var lastSample = 0L
         private val timeout = Runnable {
             if (links.getOrNull(index) === this && !state.ended) {
@@ -139,6 +146,9 @@ internal class RtmpOutputs {
         fun success() {
             if (pending) return
             connected = true
+            pressure = UploadPressure()
+            dropped = 0L
+            droppedAudio = 0L
             state = OutputState(label, "esperando datos")
             runCatching { keyframe() }
             watch()
@@ -176,10 +186,13 @@ internal class RtmpOutputs {
             if (!connected || pending) return false
             return runCatching {
                 val current = client.getDroppedVideoFrames()
-                val lost = current > dropped
-                if (lost) droppedFrames += current - dropped
+                val audio = client.getDroppedAudioFrames()
+                val lost = current > dropped || audio > droppedAudio
+                if (current > dropped) droppedFrames += current - dropped
+                if (audio > droppedAudio) lostAudio += audio - droppedAudio
                 dropped = current
-                lost || client.hasCongestion(15f) || client.getQueueBytesOut() > rate.target / 16L
+                droppedAudio = audio
+                pressure.sample(client.getQueueBytesOut(),rate.target,lost,client.hasCongestion(10f))
             }.getOrDefault(false)
         }
 

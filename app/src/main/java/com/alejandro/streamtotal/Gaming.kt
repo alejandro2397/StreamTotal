@@ -10,7 +10,8 @@ internal fun captureGranted(code: Int, hasData: Boolean) =
 internal data class VideoProfile(val width: Int, val height: Int, val bitrate: Int, val fps: Int = 30)
 
 internal fun gamingProfile(quality: String?) = when (quality) {
-    "480p" -> VideoProfile(854, 480, 2_000_000)
+    "360p" -> VideoProfile(640, 360, 1_050_000, 24)
+    "480p" -> VideoProfile(854, 480, 1_500_000)
     "1080p" -> VideoProfile(1920, 1080, 5_500_000)
     else -> VideoProfile(1280, 720, 3_500_000)
 }
@@ -24,7 +25,10 @@ internal data class GamingState(
     val publication: VideoCheck? = null,
     val retries: Int = 0,
     val droppedFrames: Long = 0L,
-    val backpressure: Boolean = false
+    val backpressure: Boolean = false,
+    val audioDrops: Long = 0L,
+    val pressureSamples: Int = 0,
+    val encodedFps: Int? = null
 ) {
     val sending get() = running && bitrate > 0L
     val youtubeSending get() = sending && outputs.count { it.label == "YouTube" } == 1 &&
@@ -37,7 +41,7 @@ internal data class GamingState(
         confirmed -> "YT PÚBLICO"
         else -> "ENVIANDO"
     }
-    val stats get() = "Reintentos $retries · Cuadros descartados $droppedFrames"
+    val stats get() = "Reintentos $retries · Cuadros descartados $droppedFrames · Audio descartado $audioDrops · Congestión $pressureSamples s aprox."
     fun stopped(message: String): GamingState {
         if (outputs.isEmpty()) return GamingState(message)
         return GamingState("$message · $stats")
@@ -108,7 +112,7 @@ internal fun initialRate(limit: Int, dual: Boolean) = if (dual) limit * 3 / 4 el
 internal class UploadRate(private val limit: Int, dual: Boolean) {
     var target = initialRate(limit, dual)
         private set
-    private val floor = maxOf(700_000, limit / 3).coerceAtMost(target)
+    private val floor = maxOf(if (limit <= 1_100_000) 480_000 else 700_000, limit / 3).coerceAtMost(target)
     private var quiet = 0
     fun sample(backlog: Boolean, allSending: Boolean): Int {
         if (backlog) {
@@ -116,9 +120,9 @@ internal class UploadRate(private val limit: Int, dual: Boolean) {
             target = maxOf(floor, target * 3 / 4)
         } else if (!allSending) {
             quiet = 0
-        } else if (++quiet >= 10) {
+        } else if (++quiet >= 20) {
             quiet = 0
-            target = minOf(limit, target + maxOf(100_000, target / 10))
+            target = minOf(limit, target + maxOf(75_000, target / 10))
         }
         return target
     }
@@ -158,5 +162,18 @@ internal data class DockPosition(val right: Boolean = true, val fraction: Float 
     companion object {
         fun released(width: Int, height: Int, centerX: Int, centerY: Int) =
             DockPosition(centerX >= width/2, (centerY / height.coerceAtLeast(1).toFloat()).coerceIn(0f,1f))
+    }
+}
+
+// Sample every second. Ignore a single short burst (for example a large I-frame),
+// but act on dropped media, a large queue or two consecutive moderate samples.
+internal class UploadPressure {
+    private var buffering = false
+    fun sample(bytes: Long, rate: Int, dropped: Boolean, congested: Boolean): Boolean {
+        val high = bytes > rate / 16L
+        val moderate = bytes > rate / 32L
+        val result = dropped || congested || high || (moderate && buffering)
+        buffering = moderate
+        return result
     }
 }

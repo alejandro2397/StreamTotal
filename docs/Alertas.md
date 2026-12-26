@@ -1,6 +1,13 @@
-# StreamTotal 0.4.3 · Alertas y voz
+# StreamTotal 0.4.4 · Alertas y voz
 
 En **Alertas**, toca **Super Chat**, **Chat** o **Probar regalo de YouTube**. Los ejemplos se reproducen en el teléfono y no abren ninguna transmisión. Si falta la voz, instala los datos de una voz en español sin conexión desde los ajustes de texto a voz de Android.
+
+## Prueba de fluidez en Gaming
+
+1. Elige **Un destino → YouTube** y **360p ligero** (640 × 360, 24 fps, objetivo de video de 1,05 Mbps y audio de 96 kbps). Mantén activada la reconexión. La imagen tiene menos detalle. El perfil de 480p conserva 30 fps y ahora apunta a 1,5 Mbps de video.
+2. Juega dos minutos y observa desde otro teléfono con el sonido del espectador bajo. En Gaming compara los fps del codificador con el objetivo durante el movimiento. Se muestran los del video codificado, no los del juego. Deja el micrófono apagado en la primera prueba si solo necesitas el sonido del juego. Para la segunda cambia un ajuste a la vez.
+3. Revisa el resumen al terminar. Si crecen los descartes de audio o video y el contador de congestión, revisa la subida. Si bajan los fps con pocas pérdidas durante una partida, reduce los gráficos del juego. En una imagen quieta los fps menores pueden ser normales. Los contadores son locales y no miden los errores del reproductor de un espectador.
+4. La app examina la cola cada segundo. Baja el bitrate ante descartes de audio o video, atasco importante o acumulación moderada sostenida. Espera 20 muestras tranquilas antes de aumentarlo. El reloj del audio de Gaming usa las muestras capturadas para reducir variaciones de tiempo al mezclar audio. Los resultados dependen del teléfono y la conexión.
 
 ## Comprobar la publicación de YouTube
 

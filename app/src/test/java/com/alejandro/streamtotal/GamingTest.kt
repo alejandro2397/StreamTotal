@@ -12,8 +12,9 @@ class GamingTest {
         assertFalse(captureGranted(0, false))
     }
 
-    @Test fun videoProfilesUseBitsPerSecondAtThirtyFps() {
-        assertEquals(VideoProfile(854, 480, 2_000_000, 30), gamingProfile("480p"))
+    @Test fun videoProfilesUseBitsPerSecondAndSelectedFps() {
+        assertEquals(VideoProfile(640, 360, 1_050_000, 24), gamingProfile("360p"))
+        assertEquals(VideoProfile(854, 480, 1_500_000, 30), gamingProfile("480p"))
         assertEquals(VideoProfile(1280, 720, 3_500_000, 30), gamingProfile("720p"))
         assertEquals(VideoProfile(1920, 1080, 5_500_000, 30), gamingProfile("1080p"))
         assertEquals(gamingProfile("720p"), gamingProfile(null))
@@ -70,9 +71,9 @@ class GamingTest {
         repeat(10) { rate.sample(true, true) }
         assertEquals(700_000, rate.target)
         repeat(12) { rate.sample(false, false) }
-        repeat(9) { rate.sample(false, true) }
+        repeat(19) { rate.sample(false, true) }
         assertEquals(700_000, rate.target)
-        assertEquals(800_000, rate.sample(false, true))
+        assertEquals(775_000, rate.sample(false, true))
         repeat(300) { rate.sample(false, true) }
         assertEquals(2_000_000, rate.target)
     }
@@ -183,5 +184,30 @@ class GamingTest {
         assertEquals(VideoCheck.CHECKING,checkSetup(ready))
         assertEquals(VideoCheck.NEED_LINK,checkSetup(ready.copy(youtube="@canal")))
         assertEquals(VideoCheck.NEED_LINK,checkSetup(ready.copy(youtube="rtmps://example.org/live2/invalid")))
+    }
+
+    @Test fun pressureRespondsToMediaLossOrSustainedQueueButIgnoresBriefPeaks() {
+        val pressure = UploadPressure()
+        assertFalse(pressure.sample(50_000,1_500_000,false,false))
+        assertFalse(pressure.sample(0,1_500_000,false,false))
+        assertFalse(pressure.sample(50_000,1_500_000,false,false))
+        assertTrue(pressure.sample(50_000,1_500_000,false,false))
+        assertTrue(pressure.sample(0,1_500_000,true,false))
+        assertTrue(pressure.sample(0,1_500_000,false,true))
+        assertTrue(pressure.sample(100_000,1_500_000,false,false))
+    }
+
+    @Test fun lightProfileReducesPixelRateAndRecoversOnlyAfterQuietPeriod() {
+        val light = gamingProfile("360p")
+        val regular = gamingProfile("480p")
+        assertTrue(light.width * light.height * light.fps < regular.width * regular.height * regular.fps)
+        val rate = UploadRate(light.bitrate,false)
+        repeat(30) { rate.sample(true,true) }
+        assertEquals(480_000,rate.target)
+        repeat(19) { rate.sample(false,true) }
+        assertEquals(480_000,rate.target)
+        assertEquals(555_000,rate.sample(false,true))
+        repeat(300) { rate.sample(false,true) }
+        assertEquals(light.bitrate,rate.target)
     }
 }
