@@ -243,7 +243,7 @@ private fun StudioScreen() {
     var camera: MultiCamera2? by remember { mutableStateOf(null) }
 
     LaunchedEffect(gaming.startedAt) {
-        while (gaming.live && gaming.startedAt > 0L) {
+        while (gaming.sending && gaming.startedAt > 0L) {
             gamingElapsed = (SystemClock.elapsedRealtime() - gaming.startedAt) / 1000L
             delay(1000)
         }
@@ -313,20 +313,20 @@ private fun StudioScreen() {
                     Text(
                         if (gaming.running) "Pantalla compartida" else if (isStreaming) status else if (tab == "ALERTAS") "Comunidad" else if (tab == "🎮 GAMING") "Estudio de pantalla" else "Estudio de cámara",
                         style = MaterialTheme.typography.bodySmall,
-                        color = if (startedAt > 0L || gaming.live) StreamDanger else Color(0xFF77727F)
+                        color = if (startedAt > 0L || gaming.sending) StreamDanger else Color(0xFF77727F)
                     )
                 }
                 Surface(
                     shape = RoundedCornerShape(50),
-                    color = if (startedAt > 0L || gaming.live) Color(0xFFFFE8EC) else Color(0xFFF0EDF5)
+                    color = if (startedAt > 0L || gaming.sending) Color(0xFFFFE8EC) else Color(0xFFF0EDF5)
                 ) {
                     Row(Modifier.padding(horizontal = 11.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(if (startedAt > 0L || gaming.live) "●" else "○", color = if (startedAt > 0L || gaming.live) StreamDanger else Color(0xFF8B8594))
+                        Text(if (startedAt > 0L || gaming.sending) "●" else "○", color = if (startedAt > 0L || gaming.sending) StreamDanger else Color(0xFF8B8594))
                         Spacer(Modifier.width(5.dp))
                         Text(
                             if (gaming.running) formatTime(gamingElapsed) else if (isStreaming) formatTime(elapsed) else "LISTO",
                             style = MaterialTheme.typography.labelMedium,
-                            color = if (startedAt > 0L || gaming.live) StreamDanger else Color(0xFF66616E)
+                            color = if (startedAt > 0L || gaming.sending) StreamDanger else Color(0xFF66616E)
                         )
                     }
                 }
@@ -430,13 +430,13 @@ private fun StudioScreen() {
                         cameraMixer.muteOriginal = muted
                         multi.enableAudio()
                         cameraAlerts = Audience.begin(context, options, cameraMixer, multi.getGlInterface())
-                        cameraOutputs.begin(urls, selected.bitrate, true, false,
+                        cameraOutputs.begin(context, options, urls, selected.bitrate, true, false,
                             client = { multi.getStreamClient(MultiType.RTMP, it) },
                             setRate = { multi.setVideoBitrateOnFly(it) },
                             requestFrame = { multi.requestKeyFrame() },
                             stopOne = { index -> runCatching { multi.stopStream(MultiType.RTMP, index) } },
                             report = { state ->
-                                cameraAlerts?.connection(state.live)
+                                cameraAlerts?.connection(state.sending)
                                 if (!state.running) endCamera(state.status)
                                 else {
                                     status = state.status
@@ -518,7 +518,7 @@ private fun StudioScreen() {
             )
             "🎮 GAMING" -> GamingPanel(
                 running = gaming.running,
-                live = gaming.live,
+                transport = gaming,
                 status = if (gaming.running) gaming.status else gamingNotice ?: gaming.status,
                 bitrate = gaming.rateText,
                 elapsed = gamingElapsed,
@@ -724,7 +724,7 @@ private fun LivePanel(
 @Composable
 private fun GamingPanel(
     running: Boolean,
-    live: Boolean,
+    transport: GamingState,
     status: String,
     bitrate: String,
     elapsed: Long,
@@ -778,8 +778,8 @@ private fun GamingPanel(
                     listOf(Color(0xFF140E36), Color(0xFF332064), Color(0xFF19244B)))).padding(18.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(if (live) "●  EN VIVO" else if (running) "CONECTANDO" else "CAPTURA DE PANTALLA",
-                            color = if (live) Color(0xFF5FF0C3) else Color(0xFFBCBCFF),
+                        Text(if (running) "●  " + transport.headline else "CAPTURA DE PANTALLA",
+                            color = if (transport.confirmed) Color(0xFF5FF0C3) else Color(0xFFBCBCFF),
                             style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
                         Text(formatTime(elapsed), color = Color.White, style = MaterialTheme.typography.titleMedium)
                     }
@@ -789,7 +789,7 @@ private fun GamingPanel(
                                 Text(out.label, style = MaterialTheme.typography.titleMedium, color = Color.White, modifier = Modifier.weight(1f))
                                 Text(out.detail, color = when {
                                     out.ended -> Color(0xFFFFBDAB)
-                                    out.rate > 0 -> Color(0xFF65F4D0)
+                                    out.rate > 0 -> Color(0xFFD8CEFF)
                                     else -> Color(0xFFFFDF98)
                                 }, style = MaterialTheme.typography.bodyMedium)
                             }
@@ -807,6 +807,15 @@ private fun GamingPanel(
                         Text(hint, style = MaterialTheme.typography.titleMedium, color = Color.White)
                     }
                     HorizontalDivider(color = Color.White.copy(alpha = .18f))
+                    if (running) {
+                        transport.publication?.let { value ->
+                            Text(value.label, color = if (transport.confirmed) Color(0xFF63F4CD) else Color(0xFFFFDF98),
+                                style = MaterialTheme.typography.titleSmall)
+                            Text(value.hint, color = Color.White, style = MaterialTheme.typography.bodySmall)
+                        }
+                        if (transport.backpressure) Text("Subida saturada · ajustando calidad", color = Color(0xFFFFDF98))
+                        Text(transport.stats, color = Color(0xFFDED5FF),style = MaterialTheme.typography.bodySmall)
+                    }
                     Text("$quality  ·  30 fps  ·  " + if (running) "Subida total $bitrate" else "Video adaptable",
                         color = Color(0xFFE7E4FF), style = MaterialTheme.typography.bodyMedium)
                 }
@@ -835,6 +844,10 @@ private fun GamingPanel(
                 }
                 DestinationEditor(0, server, streamKey, onServer, onStreamKey)
                 if (dual) DestinationEditor(1, secondServer, secondKey, onSecondServer, onSecondKey)
+                if (destinationLabel(server,0) == "YouTube" || (dual && destinationLabel(secondServer,1) == "YouTube")) {
+                    Text("Enviando indica tráfico desde el teléfono. Para comprobar si tu video es público, ve a Alertas → YouTube y activa Verificar video.",
+                        color = StreamPurpleDark,style = MaterialTheme.typography.bodySmall)
+                }
             }
             Surface(Modifier.fillMaxWidth(), color = Color.White, shape = RoundedCornerShape(20.dp)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -866,7 +879,7 @@ private fun GamingPanel(
         }
         Surface(shadowElevation = 6.dp, color = Color.White) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
-                if (!running && status != "Listo para gaming" && status != "Gaming detenido") {
+                if (!running && status != "Listo para gaming" && !status.startsWith("Gaming detenido")) {
                     Text(status, color = Color(0xFF8B2942), style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.padding(bottom = 6.dp))
                 }
@@ -1094,9 +1107,9 @@ private fun BubblePreview() {
     }
     if (expanded) {
         val example = remember {
-            GamingState("YouTube",true,1_600_000L,1L,listOf(OutputState("YouTube","en vivo",1_600_000L)))
+            GamingState("YouTube",true,1_600_000L,1L,listOf(OutputState("YouTube","enviando",1_600_000L)))
         }
-        Text("Prueba sin emitir. En vivo, arrastra la burbuja al borde que prefieras. Silenciar corta todo el audio enviado, incluido el juego, el micrófono y los avisos.",
+        Text("Prueba sin emitir. Morado indica envío y verde indica que el video elegido figura en vivo y público. Arrastra la burbuja al borde que prefieras. Silenciar corta todo el audio enviado, incluido el juego, el micrófono y los avisos.",
             style = MaterialTheme.typography.bodySmall, color = Color.DarkGray)
         Box(Modifier.fillMaxWidth(),contentAlignment = Alignment.Center) {
             AndroidView(modifier = Modifier.width(242.dp), factory = { ctx ->

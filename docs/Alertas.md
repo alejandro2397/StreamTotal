@@ -1,11 +1,20 @@
-# StreamTotal 0.4.2 · Alertas y voz
+# StreamTotal 0.4.3 · Alertas y voz
 
 En **Alertas**, toca **Super Chat**, **Chat** o **Probar regalo de YouTube**. Los ejemplos se reproducen en el teléfono y no abren ninguna transmisión. Si falta la voz, instala los datos de una voz en español sin conexión desde los ajustes de texto a voz de Android.
+
+## Comprobar la publicación de YouTube
+
+1. Abre la sala de control del canal correcto. Si programaste una emisión, selecciona ese evento en Administrar. Copia su enlace para espectadores desde Compartir. En **Gaming** o **Redes** van el servidor y la clave de transmisión de esa sala. Nunca publiques esa clave.
+2. En **Alertas → YouTube** pega el enlace del video y una clave de YouTube Data API v3. El campo de video se comparte con el chat. Si usas un @canal, la búsqueda de chat sigue disponible pero la comprobación de publicación requiere el video exacto.
+3. Toca **Consultar estado del video** para probarlo antes de emitir. Activa **Verificar video al transmitir** para consultas automáticas durante Gaming o Cámara. Esta opción está inicialmente apagada y funciona incluso con las alertas desactivadas. Usa [videos.list](https://developers.google.com/youtube/v3/docs/videos/list) con una pausa de 20 segundos entre consultas. Si no hay clave API se puede transmitir y verificar manualmente en Studio.
+4. **Enviando** indica que el teléfono registró tráfico de subida. **YT público** requiere además que YouTube indique que el video seleccionado está en vivo, público, con hora de inicio y sin hora final. La consulta se refiere al video elegido, incluso si es de otro canal. No asocia una clave RTMPS con ese video ni garantiza reproducción continua. Comprueba imagen y sonido en un segundo dispositivo.
+5. Si figura **Programado**, revisa la vista previa de Studio y pulsa Transmitir en vivo cuando estés listo. Si ves **No hay datos**, verifica canal, evento y clave de esa sala sin exhibir la clave mientras grabas. Si figura **Finalizado**, usa un enlace nuevo para el próximo directo. 
+6. En Gaming se muestran los intentos de reconexión y los cuadros de video descartados por los clientes de envío, sumados entre destinos. No son cifras de YouTube. Si no llegan muestras de tráfico por ocho segundos se retira el indicador de envío en la siguiente revisión. El resumen permanece en Gaming al detener manualmente hasta la siguiente sesión o el cierre de la aplicación.
 
 ## Botón flotante y comentarios en Gaming
 
 1. En Gaming, toca **Probar botón flotante** para conocer el panel sin salir en vivo. Concede el permiso **Mostrar sobre otras apps** para usarlo sobre el juego.
-2. En directo, arrastra el logo. Se acopla al borde más cercano y recuerda la altura para cada orientación. Verde indica envío de datos, ámbar conexión pendiente y rosa audio silenciado. Toca el logo para abrir. La flecha, tocar fuera o esperar 12 segundos lo minimizan.
+2. En directo, arrastra el logo. Se acopla al borde más cercano y recuerda la altura para cada orientación. Morado indica envío, ámbar falta de datos, rosa salida silenciada y verde que se envían datos y además el video consultado figura en vivo y público. Toca el logo para abrir. La flecha, tocar fuera o esperar 12 segundos lo minimizan.
 3. **Silenciar** corta el audio de salida completo (juego, micrófono y avisos), sin apagar el micrófono del sistema ni el sonido local. **Activar audio** lo recupera. **Pausar avisos** y **Saltar** aparecen si activaste las alertas. **Finalizar directo** pide confirmar.
 4. En Alertas, activa las alertas y configura YouTube. En **Chat y moderación** elige **Ver comentarios al jugar** para la burbuja o **Incluir comentarios en el video** para imprimirlos en la señal. Android puede capturar los controles y comentarios superpuestos si compartes toda la pantalla. Usa una vista para evitar duplicados. La lectura en voz alta es independiente.
 5. Elige una esquina y 3, 5 u 8 segundos. Comprueba el resultado con **Probar comentario en la esquina**. Si quieres mensajes normales desactiva **Solo mensajes con !voz**. Usa los filtros antes de emitir. Con el chat muy activo se limita la cola y se priorizan los apoyos.

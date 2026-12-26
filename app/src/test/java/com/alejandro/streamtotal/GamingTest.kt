@@ -2,6 +2,7 @@ package com.alejandro.streamtotal
 
 import org.junit.Assert.*
 import org.junit.Test
+import org.json.JSONObject
 
 class GamingTest {
     @Test fun androidSuccessRequiresCaptureData() {
@@ -31,20 +32,20 @@ class GamingTest {
     }
 
     @Test fun twoPlatformsKeepIndependentStatusAndClock() {
-        val yt = OutputState("YouTube", "en vivo", 1_500_000)
-        val tk = OutputState("TikTok", "en vivo", 1_400_000)
+        val yt = OutputState("YouTube", "enviando", 1_500_000)
+        val tk = OutputState("TikTok", "enviando", 1_400_000)
         val down = OutputState("TikTok", "reintento 1/6")
         val failed = OutputState("YouTube", "revisa la clave", ended = true)
         val both = combineOutputs(listOf(yt, tk), GamingState(), 100L)
         assertEquals(2_900_000L, both.bitrate)
         val one = combineOutputs(listOf(yt, down), both, 200L)
-        assertTrue(one.live)
+        assertTrue(one.sending)
         assertEquals(100L, one.startedAt)
         assertEquals(yt.rate, one.bitrate)
-        assertTrue(combineOutputs(listOf(failed, tk), both, 300L).live)
+        assertTrue(combineOutputs(listOf(failed, tk), both, 300L).sending)
         val retrying = combineOutputs(listOf(failed, down), one, 400L)
         assertTrue(retrying.running)
-        assertFalse(retrying.live)
+        assertFalse(retrying.sending)
         assertEquals(0L, retrying.startedAt)
         assertFalse(combineOutputs(listOf(failed, down.copy(ended = true)), retrying, 500L).running)
     }
@@ -126,5 +127,61 @@ class GamingTest {
         assertFalse(q.add(AudienceEvent("yt:b","YouTube","Ale","Spam")))
         assertEquals("Buen partido",q.next()?.message)
         assertNull(q.next())
+    }
+
+    @Test fun publicationRequiresCurrentPublicVideoNotJustAnActiveChat() {
+        val id = "AbcD123_xyz"
+        val row = JSONObject("""{"id":"$id","snippet":{"liveBroadcastContent":"live"},"status":{"privacyStatus":"public"},
+            "liveStreamingDetails":{"activeLiveChatId":"chat"}}""")
+        val page = JSONObject().put("items", org.json.JSONArray().put(row))
+        assertEquals(VideoCheck.MISSING,videoCheck(JSONObject(),id))
+        assertEquals(VideoCheck.UNKNOWN,videoCheck(page,id))
+        val timing = row.getJSONObject("liveStreamingDetails")
+        timing.put("actualStartTime","2026-12-25T23:00:00Z")
+        assertEquals(VideoCheck.PUBLIC,videoCheck(page,id))
+        assertEquals(VideoCheck.UNKNOWN,videoCheck(page,"different"))
+        row.getJSONObject("status").put("privacyStatus","unlisted")
+        assertEquals(VideoCheck.UNLISTED,videoCheck(page,id))
+        row.getJSONObject("status").put("privacyStatus","private")
+        assertEquals(VideoCheck.PRIVATE,videoCheck(page,id))
+        row.getJSONObject("status").put("privacyStatus","public")
+        row.getJSONObject("snippet").put("liveBroadcastContent","upcoming")
+        assertEquals(VideoCheck.UPCOMING,videoCheck(page,id))
+        row.getJSONObject("snippet").put("liveBroadcastContent","live")
+        timing.put("actualEndTime","2026-12-25T23:09:07Z")
+        assertEquals(VideoCheck.ENDED,videoCheck(page,id))
+    }
+
+    @Test fun rateIsNeverPublicationAndStaleSamplesExpire() {
+        val output = OutputState("YouTube","enviando",1_600_000)
+        val state = combineOutputs(listOf(output),GamingState(),200L)
+        assertEquals("ENVIANDO",state.headline)
+        for (check in VideoCheck.values()) {
+            assertEquals(check == VideoCheck.PUBLIC, state.copy(publication = check).confirmed)
+        }
+        assertEquals(output,output.expireRate(7999))
+        val expired = output.expireRate(8000)
+        val down = combineOutputs(listOf(expired),state,8300)
+        assertFalse(down.sending)
+        assertNull(down.publication)
+        assertEquals("SIN DATOS",down.headline)
+        val partial = combineOutputs(listOf(expired,OutputState("TikTok","enviando",50)),state,8500)
+        assertFalse(partial.copy(publication=VideoCheck.PUBLIC).confirmed)
+        assertEquals("PARCIAL",partial.headline)
+        assertFalse(state.copy(outputs=listOf(output,output),publication=VideoCheck.PUBLIC).confirmed)
+        val stopped = state.copy(retries=2,droppedFrames=15,publication=VideoCheck.PUBLIC).stopped("Fin")
+        assertTrue(stopped.status.contains("Reintentos 2"))
+        assertTrue(stopped.status.contains("descartados 15"))
+        assertFalse(stopped.confirmed)
+    }
+
+    @Test fun monitorIsOptionalAndDoesNotUseAChannelAsVideo() {
+        val options = AlertOptions(youtube = "https://www.youtube.com/live/AbcD123_xyz?si=test")
+        assertEquals(VideoCheck.OFF,checkSetup(options))
+        assertEquals(VideoCheck.NEED_KEY,checkSetup(options.copy(checkVideo=true)))
+        val ready = options.copy(checkVideo=true,googleKey="test")
+        assertEquals(VideoCheck.CHECKING,checkSetup(ready))
+        assertEquals(VideoCheck.NEED_LINK,checkSetup(ready.copy(youtube="@canal")))
+        assertEquals(VideoCheck.NEED_LINK,checkSetup(ready.copy(youtube="rtmps://example.org/live2/invalid")))
     }
 }

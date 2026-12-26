@@ -45,14 +45,15 @@ internal class LiveBubble(context: Context) : FrameLayout(context) {
         isFocusable = true
         signal(false,false)
     }
-    fun signal(live: Boolean, muted: Boolean) {
-        val color = if (!live) amber else if (muted) rose else mint
+    fun signal(sending: Boolean, muted: Boolean, confirmed: Boolean = false) {
+        val color = if (!sending) amber else if (muted) rose else if (confirmed) mint else violet
         if (color == lastColor) return
         lastColor = color
         contentDescription = "Abrir controles. " + when {
-            !live -> "Conectando"
-            muted -> "En vivo, audio silenciado"
-            else -> "En vivo"
+            !sending -> "Esperando datos"
+            muted -> "Enviando, audio silenciado"
+            confirmed -> "Video público en vivo en YouTube"
+            else -> "Enviando, publicación sin confirmar"
         }
         background = context.pill(ink,32,color)
         badge.background = context.pill(color,10,ink)
@@ -77,7 +78,7 @@ private class Symbol(context: Context) : View(context) {
         strokeCap = Paint.Cap.ROUND
     }
     fun set(data: String, tint: Int) {
-        path = PathParser.createPathFromPathData(data) ?: Path()
+        path = PathParser.createPathFromPathData(data)
         pen.color = tint
         invalidate()
     }
@@ -221,17 +222,16 @@ internal class FloatingPanel(context: Context, alerts: Boolean, private val send
     }
 
     fun render(state: GamingState, elapsed: Long, muted: Boolean?, paused: Boolean, demo: Boolean = false) {
-        val partial = state.live && state.outputs.any { it.rate <= 0 || it.ended }
-        val mode = when {
-            demo -> "PRUEBA"
-            partial -> "PARCIAL"
-            state.live -> "EN VIVO"
-            else -> "CONECTANDO"
-        }
-        clock.text = if (state.live) "●  $mode   " + formatTime(elapsed) else "●  $mode"
-        clock.setTextColor(if (state.live && !partial) mint else amber)
+        val mode = if (demo) "PRUEBA" else state.headline
+        clock.text = if (state.sending) "●  $mode   " + formatTime(elapsed) else "●  $mode"
+        clock.setTextColor(if (state.confirmed) mint else if (state.sending && !state.partial) violet else amber)
         val names = state.outputs.filter { it.rate > 0 && !it.ended }.joinToString(" + ") { it.label }
-        subtitle = if (state.live) "${names.ifEmpty { "Gaming" }}  ·  ${state.rateText}" else state.status
+        subtitle = when {
+            !state.sending -> state.status
+            state.backpressure -> "Red saturada · ${state.rateText}"
+            state.partial -> "$names · ${state.rateText}"
+            else -> "${state.publication?.label ?: names.ifEmpty { "Gaming" }}  ·  ${state.rateText}"
+        }
         if (transientText == null) detail.text = subtitle
         (clock.parent as View).contentDescription = "${clock.text}, ${detail.text}"
         when (muted) {

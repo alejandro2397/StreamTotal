@@ -56,6 +56,16 @@ internal fun AlertsStudio(prefs: SharedPreferences, back: () -> Unit) {
     var demo by remember { mutableStateOf(AudienceStatus()) }
     var checking by remember { mutableStateOf(false) }
     var listening by remember { mutableStateOf(false) }
+    var checkingVideo by remember { mutableStateOf(false) }
+    var videoResult by remember { mutableStateOf<VideoCheck?>(null) }
+    LaunchedEffect(checkingVideo) {
+        if (!checkingVideo) return@LaunchedEffect
+        try {
+            videoResult = checkOnce(context,o)
+        } finally {
+            checkingVideo = false
+        }
+    }
     var details by remember { mutableStateOf(false) }
     var seconds by remember { mutableIntStateOf(0) }
     val fingerprint = remember { signingFingerprint(context)?.chunked(2)?.joinToString(":") }
@@ -68,6 +78,8 @@ internal fun AlertsStudio(prefs: SharedPreferences, back: () -> Unit) {
     ) }
     fun save(value: AlertOptions) {
         o = value
+        checkingVideo = false
+        videoResult = null
         value.save(prefs)
         checking = false
         listening = false
@@ -173,6 +185,25 @@ internal fun AlertsStudio(prefs: SharedPreferences, back: () -> Unit) {
                     }
                 }
             }
+            HorizontalDivider()
+            StudioToggle("Verificar video al transmitir",o.checkVideo,true) { save(o.copy(checkVideo=it)) }
+            Text("Usa el enlace exacto de cada directo y tu clave API de Google. La consulta es opcional, consume cuota y funciona aunque desactives el chat. Nunca pegues la clave RTMPS aquí.",
+                color = grey, style = MaterialTheme.typography.bodySmall)
+            if (o.checkVideo && checkSetup(o) != VideoCheck.CHECKING)
+                Text(checkSetup(o).hint, color = Color(0xFFA62349))
+            if (videoId(o.youtube) != null) {
+                Button(onClick = { videoResult = null; checkingVideo = true }, enabled = !checkingVideo && o.googleKey.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth()) {
+                    Text(if (checkingVideo) "Consultando…" else "Consultar estado del video")
+                }
+                videoResult?.let {
+                    Text(it.label + " · " + it.hint, color = if (it == VideoCheck.PUBLIC) Color(0xFF086348) else grey)
+                }
+                HelpLink("Abrir video en YouTube","https://www.youtube.com/watch?v=${videoId(o.youtube)}")
+            }
+            Text("Se verifica el video elegido. Comprueba en Studio que la señal de la vista previa corresponde a tu partida.", color = grey,
+                style = MaterialTheme.typography.bodySmall)
+            HorizontalDivider()
             Text("3  ·  Con un directo público activo, inicia la prueba. Cuando diga «Chat conectado», envía !voz Hola Ale desde YouTube. Se leerá aquí con los filtros activos.",
                 style = MaterialTheme.typography.bodySmall, color = grey)
             Button(onClick = {
@@ -280,7 +311,7 @@ internal fun AlertsStudio(prefs: SharedPreferences, back: () -> Unit) {
             Button(onClick = { diagnostics = emptyMap(); checking = true }, enabled = !checking && !listening && sources.isNotEmpty(),
                 modifier = Modifier.fillMaxWidth()) { Text(if (checking) "Comprobando…" else "Probar conexiones sin transmitir") }
             diagnostics.forEach { (source, detail) -> Text("$source · $detail", color = grey) }
-            TextButton(onClick = { save(o.copy(youtube="",googleKey="",facebook="",pageToken="",elements="",enabled=false)) }) {
+            TextButton(onClick = { save(o.copy(youtube="",googleKey="",facebook="",pageToken="",elements="",enabled=false,checkVideo=false)) }) {
                 Text("Desconectar todas las fuentes")
             }
         }

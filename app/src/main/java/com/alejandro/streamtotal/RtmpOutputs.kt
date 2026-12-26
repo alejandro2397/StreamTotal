@@ -1,5 +1,6 @@
 package com.alejandro.streamtotal
 
+import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -12,6 +13,10 @@ internal class RtmpOutputs {
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var links = emptyList<Link>()
     private var previous = GamingState()
+    private var monitor: PublicationMonitor? = null
+    private var retries = 0
+    private var droppedFrames = 0L
+    private var backpressure = false
     private lateinit var rate: UploadRate
     private lateinit var applyRate: (Int) -> Unit
     private lateinit var retire: (Int) -> Unit
@@ -35,6 +40,7 @@ internal class RtmpOutputs {
     }
 
     fun begin(
+        context: Context, options: AlertOptions,
         urls: List<String>, limit: Int, reconnect: Boolean, videoOnly: Boolean,
         client: (Int) -> StreamBaseClient, setRate: (Int) -> Unit,
         requestFrame: () -> Unit, stopOne: (Int) -> Unit, report: (GamingState) -> Unit
@@ -55,12 +61,20 @@ internal class RtmpOutputs {
             socket.setOnlyVideo(videoOnly)
             Link(index, destinationLabel(url, index), socket, reconnect)
         }
+        retries = 0
+        droppedFrames = 0L
+        backpressure = false
+        if (links.count { it.label == "YouTube" } == 1) {
+            monitor = PublicationMonitor(context.applicationContext, options) { render() }
+        }
         links.forEach { it.watch() }
         render()
         main.postDelayed(checkRate, 2_000L)
     }
 
     fun clear() {
+        monitor?.reset()
+        monitor = null
         main.removeCallbacks(checkRate)
         links.forEach { it.cancel() }
         links = emptyList()
@@ -68,6 +82,11 @@ internal class RtmpOutputs {
 
     private fun render() {
         previous = combineOutputs(links.map { it.state }, previous, SystemClock.elapsedRealtime())
+        if (previous.youtubeSending) monitor?.start() else monitor?.reset()
+        val check = monitor?.result?.takeIf { previous.youtubeSending }
+        val extra = if (check == null) "" else " · " + check.label
+        previous = previous.copy(status = previous.status + extra, publication = check, retries = retries,
+            droppedFrames = droppedFrames, backpressure = backpressure && previous.sending)
         update(previous)
     }
 
@@ -75,7 +94,12 @@ internal class RtmpOutputs {
         override fun run() {
             val active = links.filterNot { it.state.ended }
             if (active.isEmpty()) return
+            val now = SystemClock.elapsedRealtime()
+            val stale = active.map { it.expire(now) }.any { it }
             val congested = active.map { it.backlog() }.any { it }
+            val changed = stale || backpressure != congested || droppedFrames != previous.droppedFrames
+            backpressure = congested
+            if (changed) render()
             val before = rate.target
             val next = rate.sample(congested, active.all { it.state.rate > 0L })
             if (before != next) runCatching { applyRate(next) }
@@ -92,6 +116,7 @@ internal class RtmpOutputs {
         private var failures = 0
         private var healthySince = 0L
         private var dropped = 0L
+        private var lastSample = 0L
         private val timeout = Runnable {
             if (links.getOrNull(index) === this && !state.ended) {
                 pending = false
@@ -123,6 +148,7 @@ internal class RtmpOutputs {
         fun traffic(value: Long) {
             if (!connected || pending) return
             val now = SystemClock.elapsedRealtime()
+            lastSample = now
             if (value > 0L) {
                 if (healthySince == 0L) healthySince = now
                 if (failures > 0 && now - healthySince >= 30_000L) {
@@ -130,7 +156,7 @@ internal class RtmpOutputs {
                     client.setReTries(6)
                 }
                 watch()
-                state = OutputState(label, "en vivo", value)
+                state = OutputState(label, "enviando", value)
             } else {
                 healthySince = 0L
                 state = OutputState(label, "sin datos")
@@ -138,11 +164,20 @@ internal class RtmpOutputs {
             render()
         }
 
+        fun expire(now: Long): Boolean {
+            val next = state.expireRate(now - lastSample)
+            if (next == state) return false
+            state = next
+            healthySince = 0L
+            return true
+        }
+
         fun backlog(): Boolean {
             if (!connected || pending) return false
             return runCatching {
                 val current = client.getDroppedVideoFrames()
                 val lost = current > dropped
+                if (lost) droppedFrames += current - dropped
                 dropped = current
                 lost || client.hasCongestion(15f) || client.getQueueBytesOut() > rate.target / 16L
             }.getOrDefault(false)
@@ -157,6 +192,7 @@ internal class RtmpOutputs {
             if (delay != null && runCatching { client.reTry(delay, "Network interruption", null) }.getOrDefault(false)) {
                 pending = true
                 failures++
+                retries++
                 state = OutputState(label, "reintento $failures/6")
                 watch(delay)
             } else {

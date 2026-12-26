@@ -23,7 +23,8 @@ internal data class AlertOptions(
     val elements: String = "",
     val gameChat: Boolean = false,
     val corner: Int = 0,
-    val chatSeconds: Int = 5
+    val chatSeconds: Int = 5,
+    val checkVideo: Boolean = false
 ) {
     fun save(p: SharedPreferences) {
         p.edit().putBoolean("alerts", enabled).putBoolean("jingle", music)
@@ -34,7 +35,7 @@ internal data class AlertOptions(
             .putString("ytVideo", youtube).putString("ytData", googleKey)
             .putString("fbVideo", facebook).putString("fbRead", pageToken)
             .putString("seTips", elements).putBoolean("gameChat",gameChat)
-            .putInt("chatCorner",corner).putInt("chatSeconds",chatSeconds).apply()
+            .putInt("chatCorner",corner).putInt("chatSeconds",chatSeconds).putBoolean("checkVideo",checkVideo).apply()
     }
     override fun toString() = "AlertOptions(redacted)"
 }
@@ -49,7 +50,7 @@ internal fun alertOptions(p: SharedPreferences) = AlertOptions(
     p.getString("fbVideo","").orEmpty().trim(), p.getString("fbRead","").orEmpty().trim(),
     p.getString("seTips","").orEmpty().trim(),
     p.getBoolean("gameChat", false), p.getInt("chatCorner",0).coerceIn(0,3),
-    p.getInt("chatSeconds",5).coerceIn(3,8)
+    p.getInt("chatSeconds",5).coerceIn(3,8), p.getBoolean("checkVideo",false)
 )
 
 internal fun videoId(value: String): String? {

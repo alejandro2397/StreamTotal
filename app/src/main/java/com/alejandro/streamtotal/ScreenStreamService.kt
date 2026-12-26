@@ -169,15 +169,18 @@ class ScreenStreamService : Service() {
             encoder.getGlInterface().setForceRender(true, 15)
             encoder.getGlInterface().setCameraOrientation(0)
             alerts = Audience.begin(applicationContext, options, mixer, encoder.getGlInterface())
-            outputs.begin(urls, video.bitrate, reconnect, audio is NoAudioSource,
+            outputs.begin(applicationContext, options, urls, video.bitrate, reconnect, audio is NoAudioSource,
                 client = { encoder.getStreamClient(MultiType.RTMP, it) },
                 setRate = { encoder.setVideoBitrateOnFly(it) },
                 requestFrame = { encoder.requestKeyframe() },
                 stopOne = { index -> worker.execute { runCatching { encoder.stopStream(MultiType.RTMP, index) } } },
                 report = { next ->
                     if (session === this) {
-                        alerts?.connection(next.live)
-                        if (next.running) publish(next) else finish(next.status)
+                        alerts?.connection(next.sending)
+                        if (next.running) publish(next) else {
+                            current.value = next
+                            finish(next.status)
+                        }
                     }
                 })
             if (Settings.canDrawOverlays(this@ScreenStreamService)) {
@@ -211,13 +214,13 @@ class ScreenStreamService : Service() {
     private fun publish(next: GamingState) {
         if (next == current.value) return
         current.value = next
-        val text = if (next.live) "${next.status} · ${next.rateText}" else next.status
+        val text = if (next.sending) "${next.status} · ${next.rateText}" else next.status
         (getSystemService(NOTIFICATION_SERVICE) as NotificationManager)
             .notify(NOTIFICATION_ID, notification(text))
     }
 
     private fun finish(message: String) {
-        current.value = GamingState(message)
+        current.value = current.value.stopped(message)
         cleanup()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()

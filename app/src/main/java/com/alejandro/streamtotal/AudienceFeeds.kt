@@ -34,7 +34,7 @@ internal class AudienceFeeds(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val http = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
-        .connectTimeout(8, TimeUnit.SECONDS).readTimeout(15, TimeUnit.SECONDS)
+        .callTimeout(20, TimeUnit.SECONDS).connectTimeout(8, TimeUnit.SECONDS).readTimeout(15, TimeUnit.SECONDS)
         .pingInterval(25, TimeUnit.SECONDS).build()
     private var socket: WebSocket? = null
     private var reconnect = 0
@@ -71,7 +71,7 @@ internal class AudienceFeeds(
     }
 
     private val certificate by lazy { signingFingerprint(context) }
-    private suspend fun google(method: String, query: Map<String, String>): JSONObject {
+    internal suspend fun google(method: String, query: Map<String, String>): JSONObject {
         val url = "https://youtube.googleapis.com/youtube/v3/$method".toHttpUrl().newBuilder()
         query.forEach { (key, value) -> url.addQueryParameter(key, value) }
         if (config.googleKey.any { it.code !in 33..126 }) throw YouTubeStop("Revisa el formato de la clave API.")

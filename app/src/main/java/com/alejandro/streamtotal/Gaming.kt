@@ -20,10 +20,29 @@ internal data class GamingState(
     val running: Boolean = false,
     val bitrate: Long = 0L,
     val startedAt: Long = 0L,
-    val outputs: List<OutputState> = emptyList()
+    val outputs: List<OutputState> = emptyList(),
+    val publication: VideoCheck? = null,
+    val retries: Int = 0,
+    val droppedFrames: Long = 0L,
+    val backpressure: Boolean = false
 ) {
-    val live get() = running && bitrate > 0L
-    val rateText get() = if (live) {
+    val sending get() = running && bitrate > 0L
+    val youtubeSending get() = sending && outputs.count { it.label == "YouTube" } == 1 &&
+        outputs.any { it.label == "YouTube" && it.rate > 0 && !it.ended }
+    val partial get() = sending && outputs.any { it.ended || it.rate <= 0 }
+    val confirmed get() = youtubeSending && !partial && publication == VideoCheck.PUBLIC
+    val headline get() = when {
+        !sending -> if (outputs.any { it.detail == "sin datos" }) "SIN DATOS" else "CONECTANDO"
+        partial -> "PARCIAL"
+        confirmed -> "YT PÚBLICO"
+        else -> "ENVIANDO"
+    }
+    val stats get() = "Reintentos $retries · Cuadros descartados $droppedFrames"
+    fun stopped(message: String): GamingState {
+        if (outputs.isEmpty()) return GamingState(message)
+        return GamingState("$message · $stats")
+    }
+    val rateText get() = if (sending) {
         if (bitrate < 100_000L) "${maxOf(1L, bitrate / 1000)} kbps"
         else String.format(Locale.US, "%.1f Mbps", bitrate / 1_000_000.0)
     } else "—"
@@ -115,10 +134,13 @@ internal fun retryDelayMs(failures: Int): Long? = when (failures) {
 
 internal data class OutputState(val label: String, val detail: String = "conectando", val rate: Long = 0, val ended: Boolean = false)
 
+internal fun OutputState.expireRate(sinceLastSample: Long) =
+    if (rate > 0 && !ended && sinceLastSample >= 8000L) copy(detail = "sin datos", rate = 0L) else this
+
 internal fun combineOutputs(outputs: List<OutputState>, previous: GamingState, now: Long): GamingState {
     val total = outputs.filterNot { it.ended }.sumOf { it.rate.coerceAtLeast(0L) }
     val text = outputs.joinToString(" · ") { "${it.label}: ${it.detail}" }
-    val since = if (total <= 0L) 0L else if (previous.live) previous.startedAt else now
+    val since = if (total <= 0L) 0L else if (previous.sending) previous.startedAt else now
     return GamingState(text, outputs.any { !it.ended }, total, since, outputs)
 }
 

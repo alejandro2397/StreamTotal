@@ -115,9 +115,9 @@ class FloatingControlService : Service() {
     private fun refresh() {
         val s = ScreenStreamService.state.value
         val muted = ScreenStreamService.muted.value
-        bubble.signal(s.live, muted == true)
+        bubble.signal(s.sending, muted == true, s.confirmed)
         if (!open) return
-        val elapsed = if (s.live) (SystemClock.elapsedRealtime() - s.startedAt).coerceAtLeast(0L) / 1000L else 0L
+        val elapsed = if (s.sending) (SystemClock.elapsedRealtime() - s.startedAt).coerceAtLeast(0L) / 1000L else 0L
         panel.render(s, elapsed, muted, Audience.state.value.paused)
     }
 
