@@ -121,3 +121,20 @@ internal fun combineOutputs(outputs: List<OutputState>, previous: GamingState, n
     val since = if (total <= 0L) 0L else if (previous.live) previous.startedAt else now
     return GamingState(text, outputs.any { !it.ended }, total, since, outputs)
 }
+
+// Window coordinates relative to the usable screen area. Keep the center height when
+// expanding; only a drag updates the stored vertical fraction.
+internal data class DockPosition(val right: Boolean = true, val fraction: Float = 0.38f) {
+    fun place(width: Int, height: Int, w: Int, h: Int, margin: Int): Pair<Int,Int> {
+        val maxX = (width - w).coerceAtLeast(0)
+        val maxY = (height - h).coerceAtLeast(0)
+        val x = minOf(maxX/2, margin)
+        val y = minOf(maxY/2, margin)
+        return (if (right) maxX - x else x) to
+            ((height * fraction).toInt() - h/2).coerceIn(y, maxY - y)
+    }
+    companion object {
+        fun released(width: Int, height: Int, centerX: Int, centerY: Int) =
+            DockPosition(centerX >= width/2, (centerY / height.coerceAtLeast(1).toFloat()).coerceIn(0f,1f))
+    }
+}

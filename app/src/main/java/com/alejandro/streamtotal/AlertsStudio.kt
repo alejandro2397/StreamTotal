@@ -204,9 +204,57 @@ internal fun AlertsStudio(prefs: SharedPreferences, back: () -> Unit) {
                 onValueChangeFinished = { o.save(prefs) })
         }
         AlertSection("Chat y moderación") {
-            StudioToggle("Mostrar mensajes en el video", o.showChat, true) { save(o.copy(showChat=it)) }
-            StudioToggle("Solo mensajes con !voz", o.commandOnly, o.showChat || o.readChat) { save(o.copy(commandOnly=it)) }
-            Text("Ejemplo  ·  !voz Saludos desde Sonsonate. El contenido se comparte con todos los destinos. Las aportaciones tienen prioridad.",
+            StudioToggle("Ver comentarios al jugar", o.gameChat, true) { save(o.copy(gameChat=it)) }
+            StudioToggle("Incluir comentarios en el video", o.showChat, true) { save(o.copy(showChat=it)) }
+            if (o.gameChat) Text("Activa la burbuja en Gaming. Si compartes toda la pantalla, YouTube puede ver los comentarios del teléfono. Para evitar duplicados elige una sola vista.",
+                style = MaterialTheme.typography.bodySmall, color = grey)
+            if (o.gameChat || o.showChat) {
+                Text("Esquina del chat", style = MaterialTheme.typography.titleSmall)
+                val corners = listOf("Arriba izq.","Arriba der.","Abajo izq.","Abajo der.")
+                repeat(2) { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        repeat(2) { col ->
+                            val index = row * 2 + col
+                            FilterChip(selected = o.corner == index, modifier = Modifier.weight(1f),
+                                onClick = { save(o.copy(corner = index)) }, label = { Text(corners[index]) })
+                        }
+                    }
+                }
+                Text("Desaparecer después de", style = MaterialTheme.typography.titleSmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(3,5,8).forEach { seconds ->
+                        FilterChip(selected = o.chatSeconds == seconds, onClick = { save(o.copy(chatSeconds=seconds)) },
+                            label = { Text("$seconds s") })
+                    }
+                }
+                var sample by remember { mutableStateOf<Cue?>(null) }
+                val art = remember { BannerArt() }
+                var time by remember { mutableLongStateOf(0L) }
+                LaunchedEffect(sample) {
+                    val cue = sample ?: return@LaunchedEffect
+                    while (SystemClock.elapsedRealtime() - cue.start < cue.duration) {
+                        time = SystemClock.elapsedRealtime()
+                        delay(45L)
+                    }
+                    sample = null
+                }
+                Button(onClick = {
+                    time = SystemClock.elapsedRealtime()
+                    sample = Cue(AudienceEvent("sample","YouTube","Andrea","¡Vamos, Ale!"),time,o.chatSeconds*1000L)
+                },modifier=Modifier.fillMaxWidth()) { Text("Probar comentario en la esquina") }
+                sample?.let { cue ->
+                    Box(Modifier.fillMaxWidth().aspectRatio(16f/9f).background(night,RoundedCornerShape(14.dp)).padding(6.dp)) {
+                        Text("Vista previa", color = Color(0xffaea3d6), modifier = Modifier.align(Alignment.Center))
+                        val position = listOf(Alignment.TopStart,Alignment.TopEnd,Alignment.BottomStart,Alignment.BottomEnd)[o.corner]
+                        Canvas(Modifier.align(position).fillMaxWidth(.54f).aspectRatio(800f/180f)) {
+                            art.draw(drawContext.canvas.nativeCanvas,cue,time,size.width,size.height)
+                        }
+                    }
+                }
+                if (!o.enabled) Text("Activa las alertas para usar los comentarios.", color = Color(0xFFA62349))
+            }
+            StudioToggle("Solo mensajes con !voz", o.commandOnly, o.gameChat || o.showChat || o.readChat) { save(o.copy(commandOnly=it)) }
+            Text("Ejemplo  ·  !voz Saludos desde Sonsonate. Desactiva el filtro para admitir también los mensajes normales. La voz del chat se comparte con todos los destinos.",
                 style = MaterialTheme.typography.bodySmall, color = grey)
             OutlinedTextField(o.blocked, { save(o.copy(blocked=it.take(400))) }, modifier = Modifier.fillMaxWidth(),
                 label = { Text("Palabras bloqueadas, separadas por comas") }, shape = RoundedCornerShape(14.dp))

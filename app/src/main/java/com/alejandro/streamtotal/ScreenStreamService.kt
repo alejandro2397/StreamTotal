@@ -46,6 +46,15 @@ class ScreenStreamService : Service() {
         private const val NOTIFICATION_ID = 4107
         private val current = MutableStateFlow(GamingState())
         internal val state = current.asStateFlow()
+        // Only the active gaming session can expose a mute control.
+        private var output: AlertMixer? = null
+        private val silent = MutableStateFlow<Boolean?>(null)
+        internal val muted = silent.asStateFlow()
+        internal fun toggleSound() {
+            val audio = output ?: return
+            audio.muteOutput = !audio.muteOutput
+            silent.value = audio.muteOutput
+        }
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -143,7 +152,10 @@ class ScreenStreamService : Service() {
                 options.enabled -> SilenceAudioSource()
                 else -> NoAudioSource()
             }
-            val audio = if (options.enabled) WithAlerts(input, mixer) else input
+            val audio = if (input is NoAudioSource) input else WithAlerts(input, mixer).also {
+                output = mixer
+                silent.value = false
+            }
             val checkers = Array<ConnectChecker>(count) { outputs.checker(it) }
             val encoder = MultiStream(applicationContext, checkers, null, null, null, screen, audio)
             stream = encoder
@@ -212,6 +224,8 @@ class ScreenStreamService : Service() {
     }
 
     private fun cleanup() {
+        output = null
+        silent.value = null
         val previous = session
         session = null
         previous?.close()

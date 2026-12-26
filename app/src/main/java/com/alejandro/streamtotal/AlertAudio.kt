@@ -68,6 +68,7 @@ internal fun soundtrack(music: ShortArray, voice: ShortArray, volume: Int): Shor
 
 // Mix once into encoder input. No dependence on speaker-to-microphone pickup.
 internal class AlertMixer : CustomAudioEffect() {
+    @Volatile var muteOutput = false
     @Volatile var muteOriginal = false
     @Volatile private var audio: ShortArray? = null
     private var offset = 0
@@ -78,6 +79,11 @@ internal class AlertMixer : CustomAudioEffect() {
     override fun process(pcmBuffer: ByteArray): ByteArray {
         if (muteOriginal) pcmBuffer.fill(0)
         return mix(pcmBuffer, 0, pcmBuffer.size)
+    }
+
+    fun mixOutput(buffer: ByteArray, start: Int, length: Int) {
+        mix(buffer, start, length)
+        if (muteOutput) buffer.fill(0, start, minOf(start + length, buffer.size))
     }
 
     @Synchronized fun mix(buffer: ByteArray, start: Int, length: Int): ByteArray {
@@ -108,7 +114,7 @@ internal class WithAlerts(private val source: AudioSource, private val mixer: Al
             override fun inputPCMData(frame: Frame) {
                 val pcm = if (source is com.pedro.encoder.input.sources.audio.SilenceAudioSource)
                     Frame(frame.buffer.copyOf(), frame.offset, frame.size, frame.timeStamp) else frame
-                mixer.mix(pcm.buffer, pcm.offset, pcm.size)
+                mixer.mixOutput(pcm.buffer, pcm.offset, pcm.size)
                 sink.inputPCMData(pcm)
             }
         })

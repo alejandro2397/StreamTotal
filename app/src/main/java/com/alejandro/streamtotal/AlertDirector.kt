@@ -47,7 +47,7 @@ internal class AlertDirector(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val queue = AlertQueue(options)
     private var feeds: AudienceFeeds? = null
-    private val layer = gl?.let { runCatching { BannerLayer(it,options.bottom) }.getOrNull() }
+    private val layer = gl?.let { runCatching { BannerLayer(it,options.bottom,options.corner) }.getOrNull() }
     private val monitor = Monitor()
     private var narrator: LocalNarrator? = null
     private val music = scope.async(Dispatchers.IO) {
@@ -109,22 +109,29 @@ internal class AlertDirector(
                 } else shortArrayOf()
                 val tone = if (event.support && options.music && options.volume > 0) music.await() else shortArrayOf()
                 val sound = withContext(Dispatchers.Default) { soundtrack(tone, speech, options.volume) }
-                val cue = Cue(event, SystemClock.elapsedRealtime(), maxOf(if (event.support) 5400L else 3600L,
-                    400L + sound.size * 1000L / SAMPLE_RATE))
+                val soundTime = 400L + sound.size * 1000L / SAMPLE_RATE
+                val duration = if (event.support) maxOf(5400L,soundTime) else options.chatSeconds * 1000L
+                val cue = Cue(event, SystemClock.elapsedRealtime(), duration)
                 val visible = preview || event.support || options.showChat
                 val hint = when {
                     read && options.volume > 0 && speech.isEmpty() -> "Instala una voz sin conexión en español en los ajustes de Android."
                     !preview && visible && layer == null -> "No se pudo cargar la animación."
                     else -> ""
                 }
-                change(status.copy(cue = if (visible) cue else null, voiceHint = hint,
+                change(status.copy(cue = if (visible || options.gameChat) cue else null, voiceHint = hint,
                     recent = (listOf(event) + status.recent).take(6)))
                 if (!preview) mixer.play(sound)
                 if (preview || options.headphones) runCatching { monitor.play(sound) }
-                while (SystemClock.elapsedRealtime() - cue.start < cue.duration) {
-                    if (visible) layer?.show(cue)
-                    delay(55L)
+                if (visible || options.gameChat) {
+                    while (SystemClock.elapsedRealtime() - cue.start < cue.duration) {
+                        if (visible) layer?.show(cue)
+                        delay(55L)
+                    }
+                    layer?.hide()
+                    change(status.copy(cue = null))
                 }
+                // A long spoken message can finish after its card has faded away.
+                delay((soundTime - (SystemClock.elapsedRealtime() - cue.start)).coerceAtLeast(0L))
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {

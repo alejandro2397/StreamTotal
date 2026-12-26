@@ -30,6 +30,28 @@ internal class BannerArt {
         val accent = if (event.support) 0xffffdb70.toInt() else 0xff63edff.toInt()
         canvas.save()
         canvas.scale(width/800f,height/180f)
+        if (!event.support) {
+            val opacity = (enter * (1f - exit) * 255f).toInt()
+            canvas.translate(0f, 10f * (1f - enter))
+            canvas.saveLayerAlpha(0f,0f,800f,180f,opacity)
+            paint.color = 0xe8151330.toInt()
+            canvas.drawRoundRect(6f,6f,794f,174f,28f,28f,paint)
+            paint.color = 0xff62eadc.toInt()
+            canvas.drawRoundRect(22f,34f,30f,146f,4f,4f,paint)
+            line(canvas,event.author,50f,54f,38f,700f,accent,true)
+            paint.typeface = base
+            paint.textSize = 42f
+            val take = paint.breakText(event.message,true,712f,null)
+            val split = if (take >= event.message.length) take else
+                event.message.lastIndexOf(' ',take).takeIf { it >= take/2 } ?: take
+            val cut = if (split > 0 && event.message[split-1].isHighSurrogate()) split-1 else split
+            val rest = event.message.drop(cut).trimStart()
+            line(canvas,event.message.take(cut),50f,if (rest.isEmpty()) 124f else 106f,42f,716f,Color.WHITE,false)
+            if (rest.isNotEmpty()) line(canvas,rest,50f,153f,42f,716f,Color.WHITE,false)
+            canvas.restore()
+            canvas.restore()
+            return
+        }
         canvas.translate(-810f * (1f - enter).pow(3) + 815f * exit * exit,0f)
         paint.shader = bg
         paint.alpha = 250
@@ -60,7 +82,7 @@ internal class BannerArt {
 }
 
 // Canvas is uploaded only during a cue. Its texture is composed into both RTMP outputs.
-internal class BannerLayer(private val gl: GlInterface, bottom: Boolean) {
+internal class BannerLayer(private val gl: GlInterface, private val bottom: Boolean, private val corner: Int) {
     private var closed = false
     private val art = BannerArt()
     private val filter = SurfaceFilterRender { texture ->
@@ -72,10 +94,21 @@ internal class BannerLayer(private val gl: GlInterface, bottom: Boolean) {
         filter.setPosition(19f, if (bottom) 71f else 4f)
         gl.addFilter(filter)
     }
+    private var showingSupport = true
     fun show(cue: Cue) {
         if (closed) return
         val target = filter.surface ?: return
         runCatching {
+            if (showingSupport != cue.event.support) {
+                if (cue.event.support) {
+                    filter.setScale(62f,24.8f)
+                    filter.setPosition(19f,if (bottom) 71f else 4f)
+                } else {
+                    filter.setScale(39f,15.6f)
+                    filter.setPosition(if (corner % 2 == 0) 2f else 59f, if (corner < 2) 4f else 80f)
+                }
+                showingSupport = cue.event.support
+            }
             val canvas = target.lockCanvas(null)
             try {
                 canvas.drawColor(Color.TRANSPARENT,PorterDuff.Mode.CLEAR)

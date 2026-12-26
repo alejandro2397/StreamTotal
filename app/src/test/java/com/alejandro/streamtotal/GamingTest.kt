@@ -89,4 +89,42 @@ class GamingTest {
             assertFalse(failure.message.contains("private-key"))
         }
     }
+
+    @Test fun dockStaysOnScreenAfterRotationAndExpansion() {
+        for ((w,h) in listOf(720 to 330, 320 to 720, 280 to 230, 248 to 224)) {
+            for (size in listOf(48 to 48, 248 to 224)) {
+                for (x in listOf(-100, w+50)) for (y in listOf(-150,h/2,h+50)) {
+                    val pos = DockPosition.released(w,h,x,y)
+                    val (left,top) = pos.place(w,h,size.first,size.second,6)
+                    assertTrue(left >= 0 && left + size.first <= w)
+                    assertTrue(top >= 0 && top + size.second <= h)
+                    assertEquals(x > 0,pos.right)
+                }
+            }
+        }
+        val where = DockPosition.released(800,360,100,180)
+        assertEquals(6 to 156,where.place(800,360,48,48,6))
+        assertEquals(6 to 68,where.place(800,360,248,224,6))
+    }
+
+    @Test fun outgoingMuteSilencesGameAndChimeOnlyInsideFrame() {
+        val mixer = AlertMixer()
+        val data = ByteArray(12) { 45 }
+        mixer.muteOutput = true
+        mixer.play(shortArrayOf(15000,12000))
+        mixer.mixOutput(data,2,8)
+        assertArrayEquals(byteArrayOf(45,45,0,0,0,0,0,0,0,0,45,45), data)
+        mixer.muteOutput = false
+        val next = ByteArray(8) { 35 }
+        mixer.mixOutput(next,0,next.size)
+        assertArrayEquals(ByteArray(8) { 35 },next)
+    }
+
+    @Test fun cornerCommentsCanWorkWithoutSpeechAndStillUseFilters() {
+        val q = AlertQueue(AlertOptions(gameChat=true,commandOnly=false,blocked="spam"))
+        assertTrue(q.add(AudienceEvent("yt:a","YouTube","Ale","Buen partido")))
+        assertFalse(q.add(AudienceEvent("yt:b","YouTube","Ale","Spam")))
+        assertEquals("Buen partido",q.next()?.message)
+        assertNull(q.next())
+    }
 }

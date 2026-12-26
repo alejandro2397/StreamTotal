@@ -1,40 +1,57 @@
 package com.alejandro.streamtotal
 
+import android.annotation.SuppressLint
 import android.app.Service
 import android.content.Intent
-import kotlinx.coroutines.MainScope
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.flow.collect
+import android.content.res.Configuration
 import android.graphics.Color
-import android.graphics.drawable.GradientDrawable
-import android.view.MotionEvent
 import android.graphics.PixelFormat
 import android.os.Build
 import android.os.IBinder
+import android.os.SystemClock
 import android.provider.Settings
-import android.view.Gravity
-import android.view.WindowManager
-import android.widget.Button
+import android.text.TextUtils
+import android.view.*
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.collect
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 class FloatingControlService : Service() {
-    private var windowManager: WindowManager? = null
-    private var root: LinearLayout? = null
-    private var bubble: TextView? = null
-    private var panel: LinearLayout? = null
-    private var statusText: TextView? = null
-    private var bitrateText: TextView? = null
-    private var downX = 0f
-    private var downY = 0f
-    private var startX = 0
-    private var startY = 0
-    private var moved = false
-
     private val scope = MainScope()
+    private val wm by lazy { getSystemService(WINDOW_SERVICE) as WindowManager }
+    private val prefs by lazy { getSharedPreferences("floating_controls",MODE_PRIVATE) }
+    private lateinit var params: WindowManager.LayoutParams
+    private lateinit var root: FrameLayout
+    private lateinit var bubble: LiveBubble
+    private lateinit var panel: FloatingPanel
+    private lateinit var options: AlertOptions
+    private var dock = DockPosition()
+    private var open = false
+    private var dragging = false
+    private var attached = false
+    private var chat: View? = null
+    private var lastCue: Cue? = null
+    private var screenW = 0
+    private var screenH = 0
+    private var timeout: Job? = null
+    private val positionKey get() = if (screenW > screenH) "wide" else "tall"
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_NOT_STICKY
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int) = START_NOT_STICKY
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    @Suppress("DEPRECATION")
+    private fun window(flags: Int) = WindowManager.LayoutParams(
+        WindowManager.LayoutParams.WRAP_CONTENT,WindowManager.LayoutParams.WRAP_CONTENT,
+        if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        else WindowManager.LayoutParams.TYPE_PHONE,
+        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or flags,
+        PixelFormat.TRANSLUCENT
+    )
 
     override fun onCreate() {
         super.onCreate()
@@ -42,187 +59,236 @@ class FloatingControlService : Service() {
             stopSelf()
             return
         }
-        showOverlay()
-        scope.launch {
-            ScreenStreamService.state.collect { state ->
-                if (!state.running) {
-                    stopSelf()
-                } else {
-                    statusText?.text = state.status
-                    bitrateText?.text = state.rateText
-                    bubble?.text = if (state.live) "🔴" else "⏳"
+        options = alertOptions(securePreferences(applicationContext))
+        params = window(WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH)
+        params.gravity = Gravity.TOP or Gravity.LEFT
+        panel = FloatingPanel(this, options.enabled, ::action)
+        bubble = LiveBubble(this)
+        root = object : FrameLayout(this) {
+            override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+                if (ev.actionMasked == MotionEvent.ACTION_OUTSIDE) {
+                    if (open) expand(false)
+                    return false
                 }
+                if (open && ev.actionMasked == MotionEvent.ACTION_DOWN) restartTimeout()
+                return super.dispatchTouchEvent(ev)
+            }
+        }
+        root.addView(bubble,FrameLayout.LayoutParams(px(48),px(48)))
+        root.addView(android.widget.ScrollView(this).apply {
+            isFillViewport = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            addView(panel,FrameLayout.LayoutParams(-1,-2))
+        })
+        installDrag()
+        measureScreen()
+        expand(false)
+        try {
+            wm.addView(root,params)
+            attached = true
+        } catch (_: RuntimeException) {
+            stopSelf()
+            return
+        }
+        scope.launch {
+            combine(ScreenStreamService.state, ScreenStreamService.muted, Audience.state) { s, mute, audience ->
+                Triple(s,mute,audience)
+            }.collect { (state,_,audience) ->
+                if (!state.running) stopSelf() else {
+                    refresh()
+                    val cue = audience.cue?.takeIf { !it.event.support && options.gameChat && options.enabled }
+                    if (cue !== lastCue) {
+                        lastCue = cue
+                        showComment(cue)
+                    }
+                }
+            }
+        }
+        scope.launch {
+            while (isActive) {
+                delay(1000L)
+                if (open) refresh()
             }
         }
     }
 
-    private fun dp(value: Int): Int =
-        (value * resources.displayMetrics.density).toInt()
+    private fun refresh() {
+        val s = ScreenStreamService.state.value
+        val muted = ScreenStreamService.muted.value
+        bubble.signal(s.live, muted == true)
+        if (!open) return
+        val elapsed = if (s.live) (SystemClock.elapsedRealtime() - s.startedAt).coerceAtLeast(0L) / 1000L else 0L
+        panel.render(s, elapsed, muted, Audience.state.value.paused)
+    }
 
-    private fun showOverlay() {
-        windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
-
-        statusText = TextView(this).apply {
-            text = "⏳ INICIANDO"
-            setTextColor(Color.WHITE)
-            textSize = 13f
+    private fun measureScreen() {
+        val metrics = resources.displayMetrics
+        screenW = metrics.widthPixels
+        screenH = metrics.heightPixels
+        if (Build.VERSION.SDK_INT >= 30) {
+            val bounds = wm.currentWindowMetrics
+            val bars = bounds.windowInsets.getInsetsIgnoringVisibility(
+                WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+            screenW = bounds.bounds.width() - bars.left - bars.right
+            screenH = bounds.bounds.height() - bars.top - bars.bottom
         }
-        bitrateText = TextView(this).apply {
-            text = "Conectando…"
-            setTextColor(Color.LTGRAY)
-            textSize = 11f
-        }
+        screenW = screenW.coerceAtLeast(px(48))
+        screenH = screenH.coerceAtLeast(px(48))
+        dock = DockPosition(prefs.getBoolean(positionKey+"Right",true), prefs.getFloat(positionKey+"Y",.38f))
+    }
 
-        val gameButton = Button(this).apply {
-            text = "🎮  IR AL JUEGO"
-            textSize = 11f
-            setTextColor(Color.WHITE)
-            setOnClickListener {
-                    launchFreeFire()
-                }
-        }
+    private fun update() {
+        if (attached) runCatching { wm.updateViewLayout(root,params) }.onFailure { stopSelf() }
+    }
 
-        val stopButton = Button(this).apply {
-            text = "DETENER"
-            textSize = 11f
-            setTextColor(Color.WHITE)
-            setOnClickListener {
-                try {
-                    val stopIntent = Intent(this@FloatingControlService, ScreenStreamService::class.java).apply {
-                        action = ScreenStreamService.ACTION_STOP
-                    }
-                    startService(stopIntent)
-                    stopSelf()
-                } catch (_: Exception) {}
-            }
-        }
+    private fun snap() {
+        val (x,y) = dock.place(screenW,screenH,params.width,params.height,px(6))
+        params.x = x
+        params.y = y
+        update()
+    }
 
-        panel = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(8), dp(14), dp(6))
-            setBackgroundColor(Color.argb(235, 28, 23, 38))
-            addView(statusText, LinearLayout.LayoutParams(-2, -2))
-            addView(bitrateText, LinearLayout.LayoutParams(-2, -2))
-            if (alertOptions(securePreferences(applicationContext)).enabled) {
-                val pauseAlerts = Button(this@FloatingControlService).apply {
-                    textSize = 10f
-                    setOnClickListener { Audience.pause() }
-                }
-                scope.launch {
-                    Audience.state.collect { state ->
-                        pauseAlerts.text = if (state.paused) "REANUDAR AVISOS" else "PAUSAR AVISOS"
-                    }
-                }
-                addView(pauseAlerts, LinearLayout.LayoutParams(-1, dp(44)))
-                addView(Button(this@FloatingControlService).apply {
-                    text = "SALTAR MENSAJE"
-                    textSize = 10f
-                    setOnClickListener { Audience.skip() }
-                }, LinearLayout.LayoutParams(-1,dp(44)))
-            }
-            addView(gameButton, LinearLayout.LayoutParams(-1, dp(42)))
-            addView(stopButton, LinearLayout.LayoutParams(dp(120), dp(40)))
-            visibility = android.view.View.GONE
-        }
+    private fun restartTimeout() {
+        timeout?.cancel()
+        if (open) timeout = scope.launch { delay(12_000L); expand(false) }
+    }
 
-        bubble = TextView(this).apply {
-            text = "⏳"
-            gravity = Gravity.CENTER
-            textSize = 22f
-            setTextColor(Color.WHITE)
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(Color.rgb(190, 35, 58))
-                setStroke(dp(2), Color.argb(220, 255, 255, 255))
-            }
-            elevation = dp(8).toFloat()
-        }
+    private fun expand(value: Boolean) {
+        open = value
+        panel.ask(false)
+        bubble.visibility = if (value) View.GONE else View.VISIBLE
+        val scroll = panel.parent as android.widget.ScrollView
+        scroll.visibility = if (value) View.VISIBLE else View.GONE
+        if (value) scroll.scrollTo(0,0)
+        refresh()
+        params.width = if (value) minOf(screenW,px(242)) else px(48)
+        panel.measure(View.MeasureSpec.makeMeasureSpec(params.width,View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED))
+        params.height = if (value) minOf(screenH,panel.measuredHeight) else px(48)
+        snap()
+        restartTimeout()
+    }
 
-        root = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(4), dp(4), dp(4), dp(4))
-            setBackgroundColor(Color.TRANSPARENT)
-            addView(panel, LinearLayout.LayoutParams(dp(176), -2))
-            addView(bubble, LinearLayout.LayoutParams(dp(58), dp(58)))
-        }
-
-        val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-            else
-                @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.TOP or Gravity.END
-            x = dp(6)
-            y = dp(140)
-        }
-
-        bubble?.setOnTouchListener { _, event ->
-            when (event.actionMasked) {
+    @SuppressLint("ClickableViewAccessibility")
+    private fun installDrag() {
+        val slop = ViewConfiguration.get(this).scaledTouchSlop
+        var startX = 0
+        var startY = 0
+        var downX = 0f
+        var downY = 0f
+        bubble.setOnClickListener { expand(true) }
+        bubble.setOnTouchListener { view, e ->
+            when(e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    downX = event.rawX; downY = event.rawY
-                    startX = params.x; startY = params.y; moved = false; true
+                    dragging = false
+                    startX = params.x
+                    startY = params.y
+                    downX = e.rawX
+                    downY = e.rawY
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    val dx = (event.rawX - downX).toInt()
-                    val dy = (event.rawY - downY).toInt()
-                    if (kotlin.math.abs(dx) > dp(4) || kotlin.math.abs(dy) > dp(4)) moved = true
-                    params.x = startX - dx
-                    params.y = startY + dy
-                    try { windowManager?.updateViewLayout(root, params) } catch (_: Exception) {}
-                    true
+                    val dx = (e.rawX-downX).roundToInt()
+                    val dy = (e.rawY-downY).roundToInt()
+                    if (abs(dx)>slop || abs(dy)>slop) dragging = true
+                    if (dragging) {
+                        params.x = (startX + dx).coerceIn(0,screenW-params.width)
+                        params.y = (startY + dy).coerceIn(0,screenH-params.height)
+                        update()
+                    }
                 }
-                MotionEvent.ACTION_UP -> {
-                    if (!moved) panel?.visibility =
-                        if (panel?.visibility == android.view.View.VISIBLE) android.view.View.GONE else android.view.View.VISIBLE
-                    true
+                MotionEvent.ACTION_UP -> if (!dragging) view.performClick() else {
+                    dragging = false
+                    dock = DockPosition.released(screenW,screenH,params.x+params.width/2,params.y+params.height/2)
+                    prefs.edit().putBoolean(positionKey+"Right",dock.right).putFloat(positionKey+"Y",dock.fraction).apply()
+                    snap()
                 }
-                else -> true
+                MotionEvent.ACTION_CANCEL -> { dragging = false; snap() }
             }
-        }
-
-        try {
-            windowManager?.addView(root, params)
-        } catch (e: Exception) {
-            android.util.Log.e("StreamTotalOverlay", "No se pudo mostrar la burbuja", e)
-            stopSelf()
+            true
         }
     }
 
-    private fun launchFreeFire() {
-        // Prefer the regular Free Fire package. Do not hard-code an Activity:
-        // Garena can change the launcher Activity between game releases.
-        val packagesToTry = listOf("com.dts.freefireth", "com.dts.freefiremax")
-        for (packageName in packagesToTry) {
-            try {
-                val launch = packageManager.getLaunchIntentForPackage(packageName)
-                if (launch != null) {
-                    launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    startActivity(launch)
-                    return
+    private fun action(tap: PadAction) {
+        when (tap) {
+            PadAction.HIDE -> expand(false)
+            PadAction.SOUND -> {
+                ScreenStreamService.toggleSound()
+                panel.notice(if (ScreenStreamService.muted.value == true) "Directo sin audio" else "Audio activado")
+            }
+            PadAction.ALERTS -> Audience.pause()
+            PadAction.SKIP -> { Audience.skip(); expand(false) }
+            PadAction.GAME -> {
+                for (pkg in listOf("com.dts.freefireth","com.dts.freefiremax")) {
+                    val launch = packageManager.getLaunchIntentForPackage(pkg) ?: continue
+                    if (runCatching { startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess) {
+                        expand(false)
+                        return
+                    }
                 }
-            } catch (e: Exception) {
-                android.util.Log.w("StreamTotalOverlay", "Could not launch $packageName", e)
+                panel.notice("Abre el juego desde Inicio")
+            }
+            PadAction.END -> {
+                val intent = Intent(this,ScreenStreamService::class.java).setAction(ScreenStreamService.ACTION_STOP)
+                runCatching { startService(intent) }.onFailure { panel.notice("Usa la notificación") }
+                panel.ask(false)
             }
         }
-        statusText?.text = "⚠️ Free Fire no está instalado o Android bloqueó su apertura"
+    }
+
+    // A separate non-touchable window keeps even the space between the two controls playable.
+    private fun showComment(cue: Cue?) {
+        chat?.let { old ->
+            old.animate().cancel()
+            runCatching { wm.removeView(old) }
+        }
+        chat = null
+        if (cue == null || !attached) return
+        val left = cue.duration - (SystemClock.elapsedRealtime() - cue.start)
+        if (left <= 0L) return
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = pill(0xff120f26.toInt(),14,0xff564b7f.toInt())
+            setPadding(px(12),px(7),px(12),px(8))
+            fun row(value: String, color: Int, lines: Int) {
+                addView(TextView(context).apply {
+                    text = value
+                    textSize = if (lines == 1) 12f else 14f
+                    setTextColor(color)
+                    maxLines = lines
+                    ellipsize = TextUtils.TruncateAt.END
+                })
+            }
+            row(cue.event.author,mint,1)
+            row(cue.event.message,Color.WHITE,2)
+        }
+        val p = window(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE).apply {
+            gravity = (if (options.corner < 2) Gravity.TOP else Gravity.BOTTOM) or
+                (if (options.corner % 2 == 0) Gravity.LEFT else Gravity.RIGHT)
+            width = minOf(px(222),screenW-px(20))
+            x = px(10)
+            y = px(12)
+            alpha = .78f
+        }
+        if (runCatching { wm.addView(card,p) }.isSuccess) {
+            chat = card
+            card.animate().alpha(0f).setStartDelay((left-350L).coerceAtLeast(0L)).setDuration(350L).start()
+        }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (!attached) return
+        dragging = false
+        measureScreen()
+        expand(false)
+        showComment(lastCue)
     }
 
     override fun onDestroy() {
         scope.cancel()
-        try { root?.let { windowManager?.removeView(it) } } catch (_: Exception) {}
-        root = null
-        panel = null
-        bubble = null
-        windowManager = null
+        showComment(null)
+        if (attached) runCatching { wm.removeView(root) }
+        attached = false
         super.onDestroy()
     }
-
-    override fun onBind(intent: Intent?): IBinder? = null
 }

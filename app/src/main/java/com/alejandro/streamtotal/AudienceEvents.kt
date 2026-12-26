@@ -20,7 +20,10 @@ internal data class AlertOptions(
     val googleKey: String = "",
     val facebook: String = "",
     val pageToken: String = "",
-    val elements: String = ""
+    val elements: String = "",
+    val gameChat: Boolean = false,
+    val corner: Int = 0,
+    val chatSeconds: Int = 5
 ) {
     fun save(p: SharedPreferences) {
         p.edit().putBoolean("alerts", enabled).putBoolean("jingle", music)
@@ -30,7 +33,8 @@ internal data class AlertOptions(
             .putInt("alertVolume", volume).putString("blocked", blocked)
             .putString("ytVideo", youtube).putString("ytData", googleKey)
             .putString("fbVideo", facebook).putString("fbRead", pageToken)
-            .putString("seTips", elements).apply()
+            .putString("seTips", elements).putBoolean("gameChat",gameChat)
+            .putInt("chatCorner",corner).putInt("chatSeconds",chatSeconds).apply()
     }
     override fun toString() = "AlertOptions(redacted)"
 }
@@ -43,7 +47,9 @@ internal fun alertOptions(p: SharedPreferences) = AlertOptions(
     p.getInt("alertVolume", 70).coerceIn(0,100), p.getString("blocked","").orEmpty(),
     p.getString("ytVideo","").orEmpty(), p.getString("ytData","").orEmpty().trim(),
     p.getString("fbVideo","").orEmpty().trim(), p.getString("fbRead","").orEmpty().trim(),
-    p.getString("seTips","").orEmpty().trim()
+    p.getString("seTips","").orEmpty().trim(),
+    p.getBoolean("gameChat", false), p.getInt("chatCorner",0).coerceIn(0,3),
+    p.getInt("chatSeconds",5).coerceIn(3,8)
 )
 
 internal fun videoId(value: String): String? {
@@ -149,7 +155,7 @@ internal class AlertQueue(private val options: AlertOptions) {
         var body = clean(event.message, 145)
         if (unsafe(body)) body = ""
         if (!event.support) {
-            if (!options.readChat && !options.showChat) return false
+            if (!options.readChat && !options.showChat && !options.gameChat) return false
             if (options.commandOnly && !body.startsWith("!voz ", true)) return false
             if (body.startsWith("!voz ", true)) body = body.drop(5).trim()
             if (body.isBlank() || pending.count { !it.support } >= 4 || pending.any { it.message.equals(body, true) }) return false

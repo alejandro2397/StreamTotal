@@ -1,6 +1,14 @@
-# StreamTotal 0.4.1 · Alertas y voz
+# StreamTotal 0.4.2 · Alertas y voz
 
 En **Alertas**, toca **Super Chat**, **Chat** o **Probar regalo de YouTube**. Los ejemplos se reproducen en el teléfono y no abren ninguna transmisión. Si falta la voz, instala los datos de una voz en español sin conexión desde los ajustes de texto a voz de Android.
+
+## Botón flotante y comentarios en Gaming
+
+1. En Gaming, toca **Probar botón flotante** para conocer el panel sin salir en vivo. Concede el permiso **Mostrar sobre otras apps** para usarlo sobre el juego.
+2. En directo, arrastra el logo. Se acopla al borde más cercano y recuerda la altura para cada orientación. Verde indica envío de datos, ámbar conexión pendiente y rosa audio silenciado. Toca el logo para abrir. La flecha, tocar fuera o esperar 12 segundos lo minimizan.
+3. **Silenciar** corta el audio de salida completo (juego, micrófono y avisos), sin apagar el micrófono del sistema ni el sonido local. **Activar audio** lo recupera. **Pausar avisos** y **Saltar** aparecen si activaste las alertas. **Finalizar directo** pide confirmar.
+4. En Alertas, activa las alertas y configura YouTube. En **Chat y moderación** elige **Ver comentarios al jugar** para la burbuja o **Incluir comentarios en el video** para imprimirlos en la señal. Android puede capturar los controles y comentarios superpuestos si compartes toda la pantalla. Usa una vista para evitar duplicados. La lectura en voz alta es independiente.
+5. Elige una esquina y 3, 5 u 8 segundos. Comprueba el resultado con **Probar comentario en la esquina**. Si quieres mensajes normales desactiva **Solo mensajes con !voz**. Usa los filtros antes de emitir. Con el chat muy activo se limita la cola y se priorizan los apoyos.
 
 ## YouTube desde Android
 

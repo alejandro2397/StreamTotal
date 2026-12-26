@@ -811,7 +811,12 @@ private fun GamingPanel(
                         color = Color(0xFFE7E4FF), style = MaterialTheme.typography.bodyMedium)
                 }
             }
-            if (running) LiveAlerts()
+            if (running) {
+                val muted by ScreenStreamService.muted.collectAsState()
+                if (muted == true) Button(onClick = { ScreenStreamService.toggleSound() },
+                    modifier = Modifier.fillMaxWidth()) { Text("Directo silenciado · Activar audio") }
+                LiveAlerts()
+            }
             if (!running) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(false, true).forEach { two ->
@@ -845,6 +850,7 @@ private fun GamingPanel(
                     StudioToggle("Micrófono", micEnabled, !running, onMic)
                     if (Build.VERSION.SDK_INT >= 29) StudioToggle("Audio del juego", audioEnabled, !running, onAudio)
                     StudioToggle("Reconexión automática", autoReconnect, !running, onAutoReconnect)
+                    if (!running) BubblePreview()
                     if (!running && !Settings.canDrawOverlays(context)) {
                         TextButton(onClick = {
                             runCatching {
@@ -1039,7 +1045,7 @@ private fun AccountConnectRow(
 }
 
 
-private fun formatTime(seconds: Long): String =
+internal fun formatTime(seconds: Long): String =
     String.format(Locale.US, "%02d:%02d:%02d", seconds / 3600, (seconds % 3600) / 60, seconds % 60)
 
 private val StreamPurple = Color(0xFF6C3BFF)
@@ -1070,4 +1076,43 @@ private fun StreamTotalTheme(content: @Composable () -> Unit) {
         surface = Color.White
     )
     MaterialTheme(colorScheme = colors, content = content)
+}
+
+@Composable
+private fun BubblePreview() {
+    var expanded by remember { mutableStateOf(false) }
+    var muted by remember { mutableStateOf(false) }
+    var paused by remember { mutableStateOf(false) }
+    var hint by remember { mutableStateOf("") }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        AndroidView(modifier = Modifier.size(48.dp), factory = { ctx ->
+            LiveBubble(ctx).apply { setOnClickListener { expanded = !expanded } }
+        }, update = { it.signal(true,muted) })
+        TextButton(onClick = { expanded = !expanded }) {
+            Text(if (expanded) "Cerrar prueba" else "Probar botón flotante")
+        }
+    }
+    if (expanded) {
+        val example = remember {
+            GamingState("YouTube",true,1_600_000L,1L,listOf(OutputState("YouTube","en vivo",1_600_000L)))
+        }
+        Text("Prueba sin emitir. En vivo, arrastra la burbuja al borde que prefieras. Silenciar corta todo el audio enviado, incluido el juego, el micrófono y los avisos.",
+            style = MaterialTheme.typography.bodySmall, color = Color.DarkGray)
+        Box(Modifier.fillMaxWidth(),contentAlignment = Alignment.Center) {
+            AndroidView(modifier = Modifier.width(242.dp), factory = { ctx ->
+                FloatingPanel(ctx, true) { action ->
+                    hint = when (action) {
+                        PadAction.SOUND -> { muted = !muted; if (muted) "Audio silenciado" else "Audio activo" }
+                        PadAction.ALERTS -> { paused = !paused; if (paused) "Avisos en pausa" else "Avisos activos" }
+                        PadAction.GAME -> "Durante el directo abrirá Free Fire si está instalado."
+                        PadAction.SKIP -> "Se omitiría el aviso actual."
+                        PadAction.HIDE, PadAction.END -> { expanded = false; "" }
+                    }
+                }
+            }, update = { it.render(example,435L,muted,paused,true) })
+        }
+        if (hint.isNotEmpty()) Text(hint, color = StreamPurpleDark, style = MaterialTheme.typography.bodySmall)
+        Text("Los controles de avisos aparecen al activar Alertas. En Chat y moderación puedes elegir la esquina de los comentarios.",
+            style = MaterialTheme.typography.bodySmall,color = Color.DarkGray)
+    }
 }
