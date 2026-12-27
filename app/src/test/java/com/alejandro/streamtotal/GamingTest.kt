@@ -3,6 +3,7 @@ package com.alejandro.streamtotal
 import org.junit.Assert.*
 import org.junit.Test
 import org.json.JSONObject
+import com.pedro.encoder.Frame
 
 class GamingTest {
     @Test fun androidSuccessRequiresCaptureData() {
@@ -402,5 +403,71 @@ class GamingTest {
         assertEquals(2200,mix[SAMPLE_RATE*35/100].toInt())
         assertTrue(soundtrack(tune,voice,0,like=true).isEmpty())
         assertArrayEquals(voice,soundtrack(shortArrayOf(),voice,100,like=true))
+    }
+
+    @Test fun gamingAudioKeepsEveryByteWithSmallCodecBuffersAndShortTails() {
+        for (size in listOf(4, 2048, 4096, 4100, 8192, 12288, 17884, 32768)) {
+            val data = ByteArray(size + 16) { (it * 37 + it / 211).toByte() }
+            val original = Frame(data,8,size,1_700_001L)
+            val queue = mutableListOf<Frame>()
+            sendGamingPcm(original) { queue.add(it) }
+            val written = java.io.ByteArrayOutputStream()
+            for (frame in queue) {
+                assertTrue(frame.size in 4..4096 && frame.size % 4 == 0)
+                assertEquals(original.timeStamp + (written.size()/4)*1_000_000L/44100,frame.timeStamp)
+                // Same limited write behavior as RootEncoder's BaseEncoder.processInput.
+                written.write(frame.buffer,frame.offset,minOf(4096,frame.size))
+            }
+            assertArrayEquals(data.copyOfRange(8,size+8),written.toByteArray())
+            assertEquals(8,original.offset)
+            assertEquals(size,original.size)
+        }
+    }
+
+    @Test fun invalidPcmDoesNotReachTheEncoder() {
+        val data = ByteArray(32)
+        for (frame in listOf(Frame(data,0,0,0L), Frame(data,-1,4,0L),
+            Frame(data,1,32,0L),Frame(data,0,3,0L))) {
+            sendGamingPcm(frame) { fail("Invalid buffer") }
+        }
+    }
+
+    @Test fun captureDelaysAreMeasuredAgainstPcmDurationAndSurviveSaving() {
+        val stats = AudioCadence()
+        val log = BroadcastLog(gamingProfile("360p"))
+        log.update(GamingState(running=true,bitrate=1234),0)
+        val original = requireNotNull(log.finish(2000))
+        stats.record(8192,0)
+        stats.record(8192,46440)
+        stats.record(16384,139320)
+        stats.record(4096,162540)
+        assertEquals(0,stats.includeIn(original).capturePauses)
+        stats.record(4096,335760)
+        val review = stats.includeIn(original)
+        assertEquals(1,review.capturePauses)
+        assertEquals(150L,review.longestDelayMs)
+        assertEquals(16384,review.largestRead)
+        assertFalse(review.strained)
+        assertEquals(0L,review.audio)
+        assertEquals(review,BroadcastReview.decode(review.encode()))
+        val legacy = JSONObject(review.encode())
+        listOf("capturePauses","longestDelayMs","largestRead").forEach { legacy.remove(it) }
+        assertEquals(original,BroadcastReview.decode(legacy.toString()))
+    }
+
+    @Test fun alertsRestoreBothStereoChannelsGraduallyAcrossReads() {
+        val mixer = AlertMixer()
+        val sound = ShortArray(8192)
+        mixer.play(sound)
+        val data = java.nio.ByteBuffer.allocate(sound.size*4).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        repeat(sound.size*2) { data.putShort(10000) }
+        for (i in 0 until sound.size*4 step 4096) mixer.mixOutput(data.array(),i,4096)
+        assertEquals(10000,data.getShort(0).toInt())
+        assertEquals(10000,data.getShort(data.capacity()-4).toInt())
+        assertTrue(data.getShort(4096).toInt() in 5199..5201)
+        for (i in 4 until data.capacity() step 4) {
+            assertEquals(data.getShort(i),data.getShort(i+2))
+            assertTrue(kotlin.math.abs(data.getShort(i) - data.getShort(i-4)) <= 11)
+        }
     }
 }

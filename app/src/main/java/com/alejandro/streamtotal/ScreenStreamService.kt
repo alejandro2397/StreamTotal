@@ -259,7 +259,9 @@ class ScreenStreamService : Service() {
     }
 
     private fun cleanup() {
-        val review = logbook?.finish(SystemClock.elapsedRealtime())
+        val review = logbook?.finish(SystemClock.elapsedRealtime())?.let {
+            output?.cadence?.includeIn(it) ?: it
+        }
         logbook = null
         if (review != null) runCatching {
             securePreferences(applicationContext).edit().putString(LAST_REVIEW, review.encode()).apply()

@@ -1,4 +1,11 @@
-# StreamTotal 0.5.1 · Alertas y voz
+# StreamTotal 0.5.2 · Alertas y voz
+
+## Comprobar el audio de Gaming
+
+- Inicia una prueba no listada con un solo destino y audífonos. Usa el mismo juego, red y resolución durante ambas pruebas. Empieza con un minuto de audio del juego sin micrófono y luego repite con el micrófono encendido. Habla mientras hay acción. Comprueba las repeticiones desde otro equipo.
+- En **Gaming → Última sesión de Gaming → Ver rendimiento y jugadas**, revisa **Continuidad de audio**. Los retrasos cuentan intervalos entre entregas de audio que exceden en al menos 100 ms la duración de las muestras recibidas. Pueden recuperarse y no demuestran que el público oyera un corte. La medición solo aparece si llegaron muestras del micrófono o del juego.
+- Si se repiten retrasos únicamente con ambas fuentes, prueba el juego sin chat de voz y con gráficos más bajos. Si crecen los descartes de audio en el envío, revisa la subida y el estado de la señal en Studio. Si ambas cifras están a cero, aún puede haber fallos en la fuente, el codificador o la reproducción.
+- Se mantiene el formato estéreo PCM16 a 44,1 kHz. Los bloques se dividen en fragmentos de hasta 1024 muestras por canal (4096 bytes) antes de entrar en el codificador AAC. Se conserva el último fragmento aunque sea corto. El resumen guarda métricas y tiempos, sin grabar audio.
 
 ## Espectadores, likes y saludos de YouTube
 

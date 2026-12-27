@@ -12,11 +12,15 @@ internal fun gain(percent: Int) = percent.coerceIn(0, 100) / 100f
 // Only aggregates and offsets are retained. No channel, stream key, audio or chat.
 internal data class BroadcastReview(
     val seconds: Long, val height: Int, val target: Int, val samples: Int, val slow: Int,
-    val retries: Int, val congestion: Int, val frames: Long, val audio: Long, val marks: List<Long>
+    val retries: Int, val congestion: Int, val frames: Long, val audio: Long, val marks: List<Long>,
+    val capturePauses: Int = 0, val longestDelayMs: Long = 0, val largestRead: Int = 0
 ) {
     val strained get() = congestion >= 3 || frames > 0 || audio > 0 || retries > 0
     val lowFps get() = slow >= 5 && slow * 4L >= samples
     val advice get() = when {
+        capturePauses > 0 && strained -> "Hubo retrasos de captura y problemas de envío. Prueba solo el audio del juego con un destino y revisa la conexión."
+        capturePauses > 0 -> "La captura de audio llegó tarde. Si oyes cortes, baja los gráficos del juego y prueba una sola fuente de audio."
+        audio > 0 -> "Se descartó audio en el envío. Prueba un solo destino y revisa la subida y el estado en YouTube Studio."
         strained && lowFps -> "Hubo incidencias de envío y bajones de fps. Prueba un solo destino, Wi-Fi estable y gráficos bajos."
         strained -> "Hubo incidencias de envío. Prueba un solo destino y revisa la subida y el estado en YouTube Studio."
         lowFps -> "Los fps bajaron con frecuencia. Es normal en pantallas quietas. Si pasaba al jugar, baja los gráficos del juego."
@@ -27,7 +31,8 @@ internal data class BroadcastReview(
 
     fun encode() = JSONObject().put("seconds", seconds).put("height", height).put("target", target)
         .put("samples",samples).put("slow",slow).put("retries",retries).put("congestion",congestion)
-        .put("frames",frames).put("audio",audio).put("marks",JSONArray(marks)).toString()
+        .put("frames",frames).put("audio",audio).put("marks",JSONArray(marks))
+        .put("capturePauses",capturePauses).put("longestDelayMs",longestDelayMs).put("largestRead",largestRead).toString()
 
     companion object {
         fun decode(raw: String?): BroadcastReview? = runCatching {
@@ -37,7 +42,8 @@ internal data class BroadcastReview(
             require(duration >= 0 && times.length() <= MAX_MARKS)
             BroadcastReview(duration,o.getInt("height"),o.getInt("target"),o.getInt("samples"),
                 o.getInt("slow"),o.getInt("retries"),o.getInt("congestion"),o.getLong("frames"),
-                o.getLong("audio"),List(times.length()) { times.getLong(it).also { t -> require(t in 0..duration) } })
+                o.getLong("audio"),List(times.length()) { times.getLong(it).also { t -> require(t in 0..duration) } },
+                o.optInt("capturePauses",0),o.optLong("longestDelayMs",0L),o.optInt("largestRead",0))
         }.getOrNull()
     }
 }

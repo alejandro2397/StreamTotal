@@ -68,6 +68,7 @@ internal fun soundtrack(music: ShortArray, voice: ShortArray, volume: Int, like:
 
 // Mix once into encoder input. No dependence on speaker-to-microphone pickup.
 internal class AlertMixer : CustomAudioEffect() {
+    val cadence = AudioCadence()
     @Volatile private var peak = 0
     @Synchronized fun takePeak(): Int {
         val value = peak
@@ -99,10 +100,14 @@ internal class AlertMixer : CustomAudioEffect() {
         var index = start
         val end = minOf(start + length, buffer.size)
         while (index + 3 < end && offset < sound.size) {
+            // Ease background audio down over 12 ms and back up over 80 ms.
+            // Keep both stereo channels on the same gain curve.
+            val ramp = minOf(1f, offset / 529f, (sound.lastIndex - offset) / 3528f)
+            val bed = 1f - .48f * ramp
             val sample = sound[offset++].toInt()
             repeat(2) {
                 val input = (buffer[index].toInt() and 255) or (buffer[index+1].toInt() shl 8)
-                val out = (input * 0.52f + sample).toInt().coerceIn(-32768,32767)
+                val out = (input * bed + sample).toInt().coerceIn(-32768,32767)
                 buffer[index] = out.toByte()
                 buffer[index+1] = (out shr 8).toByte()
                 index += 2
@@ -120,10 +125,13 @@ internal class WithAlerts(private val source: AudioSource, private val mixer: Al
         val sink = getMicrophoneData
         source.start(object : GetMicrophoneData {
             override fun inputPCMData(frame: Frame) {
-                val pcm = if (source is com.pedro.encoder.input.sources.audio.SilenceAudioSource)
+                if (frame.size <= 0) return
+                val silence = source is com.pedro.encoder.input.sources.audio.SilenceAudioSource
+                if (!silence) mixer.cadence.record(frame.size, System.nanoTime() / 1000L)
+                val pcm = if (silence)
                     Frame(frame.buffer.copyOf(), frame.offset, frame.size, frame.timeStamp) else frame
                 mixer.mixOutput(pcm.buffer, pcm.offset, pcm.size)
-                sink.inputPCMData(pcm)
+                sendGamingPcm(pcm) { sink.inputPCMData(it) }
             }
         })
     }

@@ -165,7 +165,18 @@ internal fun LastBroadcast(prefs: SharedPreferences) {
             if (expanded) {
                 HorizontalDivider()
                 Text("Reintentos ${report.retries}   ·   Congestión ≈ ${report.congestion} s")
-                Text("Descartes   ·   Video ${report.frames}   ·   Audio ${report.audio}")
+                Text("Descartes en el envío   ·   Video ${report.frames}   ·   Audio ${report.audio}")
+                if (report.largestRead > 0) {
+                    Surface(shape = RoundedCornerShape(14.dp),color = lavender) {
+                        Column(Modifier.fillMaxWidth().padding(12.dp),verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Text("Continuidad de audio", style = MaterialTheme.typography.titleSmall, color = plum)
+                            Text("Retrasos de captura ≥ 100 ms   ·   ${report.capturePauses}",color = inkText)
+                            if (report.capturePauses > 0) Text("Mayor retraso   ·   ${report.longestDelayMs} ms",color = inkText)
+                            Text("Bloque recibido más grande   ·   ${report.largestRead} bytes",style = MaterialTheme.typography.bodySmall,color = plum)
+                            Text("Un retraso puede recuperarse. Compara con los descartes del envío y escucha la repetición.",style = MaterialTheme.typography.bodySmall,color = plum)
+                        }
+                    }
+                }
                 Text("FPS por debajo del 75% del objetivo (${report.target} fps) en ${report.slow} de ${report.samples} mediciones.")
                 Text("Datos locales de todos los destinos. El tiempo incluye reconexiones.", color = plum, style = MaterialTheme.typography.bodySmall)
                 if (report.marks.isNotEmpty()) {
