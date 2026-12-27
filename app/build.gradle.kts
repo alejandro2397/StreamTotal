@@ -12,8 +12,8 @@ android {
         applicationId = "com.alejandro.streamtotal"
         minSdk = 24
         targetSdk = 35
-        versionCode = 13
-        versionName = "0.5.2"
+        versionCode = 14
+        versionName = "0.5.3"
     }
 
     signingConfigs {

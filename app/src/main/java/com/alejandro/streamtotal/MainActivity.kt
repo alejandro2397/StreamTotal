@@ -24,6 +24,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -186,7 +187,16 @@ private fun StudioScreen() {
     var secondServer by remember { mutableStateOf(prefs.getString("gamingSecondServer", "").orEmpty()) }
     var secondKey by remember { mutableStateOf(prefs.getString("gamingSecondKey", "").orEmpty()) }
     val gaming by ScreenStreamService.state.collectAsState()
-    var gamingNotice by remember { mutableStateOf<String?>(null) }
+    var gamingNotice by remember {
+        val health = context.getSharedPreferences("gaming_health", Context.MODE_PRIVATE)
+        val interrupted = if (gaming.running) null else health.getString(ScreenStreamService.STARTUP_STAGE, null)
+        mutableStateOf(interrupted?.let { "Se interrumpió el inicio durante $it. Prueba Inicio seguro." })
+    }
+    var safeStart by rememberSaveable { mutableStateOf(false) }
+    var pendingCapture by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(gaming.running) {
+        if (gaming.running) safeStart = false
+    }
     var gamingElapsed by remember(gaming.startedAt) { mutableLongStateOf(0L) }
     var gamingQuality by remember { mutableStateOf(prefs.getString("gamingQuality", "480p") ?: "480p") }
     var gamingAudio by remember { mutableStateOf(prefs.getBoolean("gamingAudio", true)) }
@@ -196,9 +206,10 @@ private fun StudioScreen() {
     var multiDestinations by remember { mutableStateOf(prefs.getBoolean("gamingDual", false)) }
     fun targets() = streamTargets(buildRtmpEndpoint(gamingServer, gamingKey),
         if (multiDestinations) buildRtmpEndpoint(secondServer, secondKey) else "", multiDestinations)
-    var requestGamingProjection by remember { mutableStateOf(false) }
+    var requestGamingProjection by rememberSaveable { mutableStateOf(false) }
 
     val gamingProjectionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        pendingCapture = false
         val urls = targets()
         if (!captureGranted(result.resultCode, result.data != null)) {
             gamingNotice = "Captura cancelada. Autoriza compartir la pantalla para transmitir."
@@ -209,6 +220,7 @@ private fun StudioScreen() {
                 action = ScreenStreamService.ACTION_START
                 putExtra(ScreenStreamService.EXTRA_RESULT_CODE, result.resultCode)
                 putExtra(ScreenStreamService.EXTRA_DATA, result.data)
+                putExtra(ScreenStreamService.EXTRA_SAFE, safeStart)
                 putExtra(ScreenStreamService.EXTRA_URL, urls.first())
                 urls.getOrNull(1)?.let { putExtra(ScreenStreamService.EXTRA_SECOND, it) }
                 putExtra(ScreenStreamService.EXTRA_INTERNAL_AUDIO, gamingAudio)
@@ -233,10 +245,15 @@ private fun StudioScreen() {
     LaunchedEffect(requestGamingProjection) {
         if (requestGamingProjection) {
             requestGamingProjection = false
-            gamingProjectionLauncher.launch(
-                (context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager)
-                    .createScreenCaptureIntent()
-            )
+            try {
+                gamingProjectionLauncher.launch(
+                    (context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager)
+                        .createScreenCaptureIntent()
+                )
+            } catch (_: RuntimeException) {
+                pendingCapture = false
+                gamingNotice = "Android no pudo abrir el permiso de pantalla. Vuelve a intentarlo."
+            }
         }
     }
 
@@ -523,6 +540,9 @@ private fun StudioScreen() {
                 prefs = prefs,
                 running = gaming.running,
                 transport = gaming,
+                pendingCapture = pendingCapture,
+                safeStart = safeStart,
+                onSafeStart = { safeStart = it },
                 status = if (gaming.running) gaming.status else gamingNotice ?: gaming.status,
                 bitrate = gaming.rateText,
                 elapsed = gamingElapsed,
@@ -555,7 +575,8 @@ private fun StudioScreen() {
                 secondKey = secondKey,
                 onSecondServer = { gamingNotice = "Listo para gaming"; secondServer = it; prefs.edit().putString("gamingSecondServer", it).apply() },
                 onSecondKey = { gamingNotice = "Listo para gaming"; secondKey = it; prefs.edit().putString("gamingSecondKey", it).apply() },
-                onStart = {
+                onStart = start@{
+                    if (pendingCapture || gaming.running) return@start
                     if (isStreaming || isRecording) {
                         gamingNotice = "Primero detén la transmisión o grabación de cámara"
                     } else if (targets().isEmpty()) {
@@ -565,8 +586,15 @@ private fun StudioScreen() {
                         ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
                     ) {
                         gamingNotice = "Permite las notificaciones para ver el estado de Gaming"
-                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        pendingCapture = true
+                        try {
+                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        } catch (_: RuntimeException) {
+                            pendingCapture = false
+                            gamingNotice = "No se pudo abrir el permiso de notificaciones."
+                        }
                     } else {
+                        pendingCapture = true
                         requestGamingProjection = true
                     }
                 },
@@ -733,6 +761,9 @@ private fun GamingPanel(
     prefs: android.content.SharedPreferences,
     running: Boolean,
     transport: GamingState,
+    pendingCapture: Boolean,
+    safeStart: Boolean,
+    onSafeStart: (Boolean) -> Unit,
     status: String,
     bitrate: String,
     elapsed: Long,
@@ -838,7 +869,16 @@ private fun GamingPanel(
                     }
                 }
             }
-            if (!running) LastBroadcast(prefs)
+            if (!running) {
+                Surface(Modifier.fillMaxWidth(), color = Color.White, shape = RoundedCornerShape(18.dp)) {
+                    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                        StudioToggle("Inicio seguro", safeStart, !pendingCapture, onSafeStart)
+                        Text("Solo para esta transmisión. Conserva el audio del juego y el micrófono según tus ajustes. Omite el chat, los avisos, los contadores y la burbuja. Detén desde la app o la notificación.",
+                            style = MaterialTheme.typography.bodySmall, color = Color.DarkGray)
+                    }
+                }
+                LastBroadcast(prefs)
+            }
             if (running) {
                 val muted by ScreenStreamService.muted.collectAsState()
                 if (muted == true) Button(onClick = { ScreenStreamService.toggleSound() },
@@ -907,13 +947,15 @@ private fun GamingPanel(
                         modifier = Modifier.padding(bottom = 6.dp))
                 }
                 Button(onClick = { if (running) confirmStop = true else onStart() },
-                    enabled = running || ready,
+                    enabled = running || (ready && !pendingCapture),
                     modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp),
                     shape = RoundedCornerShape(18.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = if (running) StreamDanger else StreamPurple)) {
                     Text(when {
                         running -> "Detener transmisión"
+                        pendingCapture -> "Esperando permiso de Android…"
                         !ready -> "Completa los datos para iniciar"
+                        safeStart -> if (dual) "Inicio seguro · dos destinos" else "Iniciar en modo seguro"
                         dual -> "Transmitir a dos destinos"
                         else -> "Iniciar transmisión"
                     }, style = MaterialTheme.typography.titleMedium)

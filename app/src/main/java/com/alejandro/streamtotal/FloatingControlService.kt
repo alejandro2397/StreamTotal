@@ -22,7 +22,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 class FloatingControlService : Service() {
-    private val scope = MainScope()
+    private val scope = MainScope() + CoroutineExceptionHandler { _, _ -> stopSelf() }
     private val wm by lazy { getSystemService(WINDOW_SERVICE) as WindowManager }
     private val prefs by lazy { getSharedPreferences("floating_controls",MODE_PRIVATE) }
     private lateinit var params: WindowManager.LayoutParams
@@ -55,6 +55,15 @@ class FloatingControlService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        try {
+            installControls()
+        } catch (_: RuntimeException) {
+            // The foreground notification still offers Stop without the overlay.
+            stopSelf()
+        }
+    }
+
+    private fun installControls() {
         if (!Settings.canDrawOverlays(this) || !ScreenStreamService.state.value.running) {
             stopSelf()
             return

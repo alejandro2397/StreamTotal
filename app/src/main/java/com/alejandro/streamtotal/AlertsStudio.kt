@@ -52,7 +52,7 @@ private fun HelpLink(label: String, link: String) {
 internal fun AlertsStudio(prefs: SharedPreferences, back: () -> Unit) {
     val context = LocalContext.current
     var o by remember { mutableStateOf(alertOptions(prefs)) }
-    var preview by remember { mutableStateOf<AlertDirector?>(null) }
+    val trial = remember { ChatTrial() }
     var demo by remember { mutableStateOf(AudienceStatus()) }
     var checking by remember { mutableStateOf(false) }
     var listening by remember { mutableStateOf(false) }
@@ -77,6 +77,7 @@ internal fun AlertsStudio(prefs: SharedPreferences, back: () -> Unit) {
         if (o.elements.isNotBlank()) "StreamElements" else null
     ) }
     fun save(value: AlertOptions) {
+        if (listening) trial.stop()
         o = value
         checkingVideo = false
         videoResult = null
@@ -85,7 +86,7 @@ internal fun AlertsStudio(prefs: SharedPreferences, back: () -> Unit) {
         listening = false
         diagnostics = emptyMap()
     }
-    DisposableEffect(Unit) { onDispose { preview?.close() } }
+    DisposableEffect(trial) { onDispose { trial.stop() } }
     LaunchedEffect(checking) {
         if (!checking) return@LaunchedEffect
         val feed = AudienceFeeds(context.applicationContext, o, {}, {}, { name, msg -> diagnostics = diagnostics + (name to msg) })
@@ -99,35 +100,35 @@ internal fun AlertsStudio(prefs: SharedPreferences, back: () -> Unit) {
     }
     LaunchedEffect(listening) {
         if (!listening) return@LaunchedEffect
-        preview?.close()
+        trial.stop()
         demo = AudienceStatus()
         val local = o.copy(elements = "", facebook = "", pageToken = "", commandOnly = true, readChat = true, showChat = true)
         val player = AlertDirector(context, local, AlertMixer(), null) { demo = it }
-        preview = player
         val feed = AudienceFeeds(context.applicationContext, local, player::receive, player::retract) { name, msg ->
             diagnostics = diagnostics + (name to msg)
         }
+        val finishTrial = trial.attach(feed::close, player::close)
         try {
             seconds = 90
             feed.start()
             while (seconds > 0) { delay(1000L); seconds-- }
         } finally {
-            feed.close()
-            player.close()
-            if (preview === player) preview = null
+            finishTrial()
             listening = false
             demo = AudienceStatus()
         }
     }
     fun test(paid: Boolean, gift: Boolean = false, like: Boolean = false) {
-        preview?.close()
+        trial.stop()
         demo = AudienceStatus()
         val sample = if (like) AudienceEvent("yt:example","YouTube","Carlos","!like",chatAuthorId = "example")
             else if (gift) AudienceEvent("demo", "Regalo de YouTube", "Luis", "Flor de prueba", "10 joyas", true)
             else if (paid) AudienceEvent("demo", "PRUEBA · SUPER CHAT", "Andrea", "¡Vamos, Ale! Saludos desde Izalco.", "2 USD", true)
             else AudienceEvent("demo", "PRUEBA · CHAT", "Mario", "!voz ¡Qué buen partido, Ale!")
-        preview = AlertDirector(context, o.copy(readChat = true, commandOnly = false, blocked = "", thankNamed = true),
-            AlertMixer(), null) { demo = it }.also { it.receive(sample) }
+        val player = AlertDirector(context, o.copy(readChat = true, commandOnly = false, blocked = "", thankNamed = true),
+            AlertMixer(), null) { demo = it }
+        trial.attach({}, player::close)
+        player.receive(sample)
     }
     Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -213,14 +214,14 @@ internal fun AlertsStudio(prefs: SharedPreferences, back: () -> Unit) {
             Text("3  ·  Con un directo público activo, inicia la prueba. Cuando diga «Chat conectado», envía !voz Hola Ale desde YouTube. Se leerá aquí con los filtros activos.",
                 style = MaterialTheme.typography.bodySmall, color = grey)
             Button(onClick = {
-                if (!listening) diagnostics = emptyMap()
+                if (!listening) diagnostics = emptyMap() else trial.stop()
                 listening = !listening
             }, enabled = validYoutube && !checking, modifier = Modifier.fillMaxWidth(),
                 colors = ButtonDefaults.buttonColors(containerColor = if (listening) Color(0xFFA62349) else purple)) {
                 Text(if (listening) "Detener prueba · $seconds s" else "Probar chat real · 90 s")
             }
             diagnostics["YouTube"]?.let { Text(it, color = grey) }
-            if (listening) Text("Solo en este teléfono. Mira la animación arriba. Puedes detener la prueba cuando quieras.", color = grey, style = MaterialTheme.typography.bodySmall)
+            if (listening) Text("La prueba se detiene al salir de Alertas. Al transmitir se usará tu configuración guardada.", color = grey, style = MaterialTheme.typography.bodySmall)
             if (validYoutube && (!o.enabled || !o.readChat))
                 Text("Para escuchar el chat al transmitir, activa las alertas y la lectura de chat.", style = MaterialTheme.typography.bodySmall, color = grey)
             StudioToggle("Leer el chat en voz alta", o.readChat, true) { save(o.copy(readChat=it)) }

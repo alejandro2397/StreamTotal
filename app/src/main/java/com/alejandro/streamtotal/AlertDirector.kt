@@ -40,7 +40,7 @@ internal object Audience {
 
 internal class AlertDirector(
     context: Context, private val options: AlertOptions, private val mixer: AlertMixer,
-    gl: GlInterface?, private val report: (AudienceStatus) -> Unit
+    private val gl: GlInterface?, private val report: (AudienceStatus) -> Unit
 ) {
     private val app = context.applicationContext
     private val preview = gl == null
@@ -48,10 +48,10 @@ internal class AlertDirector(
     private val queue = AlertQueue(options)
     private val likes = LikeProgress()
     private var feeds: AudienceFeeds? = null
-    private val layer = gl?.let { runCatching { BannerLayer(it,options.bottom,options.corner) }.getOrNull() }
+    private var layer: BannerLayer? = null
     private val monitor = Monitor()
     private var narrator: LocalNarrator? = null
-    private val music = scope.async(Dispatchers.IO) {
+    private val music = scope.async(Dispatchers.IO, start = CoroutineStart.LAZY) {
         runCatching { app.resources.openRawResource(R.raw.st_alert).use { samples(it.readBytes()) } }.getOrDefault(shortArrayOf())
     }
     private val likeMusic = scope.async(Dispatchers.IO, start = CoroutineStart.LAZY) {
@@ -131,6 +131,10 @@ internal class AlertDirector(
                 val duration = if (event.support) maxOf(5400L,soundTime) else options.chatSeconds * 1000L
                 val cue = Cue(event, SystemClock.elapsedRealtime(), duration)
                 val visible = preview || event.support || options.showChat
+                // Only allocate a GL surface for a real, visible cue, after RTMP starts.
+                if (visible && !preview && layer == null) {
+                    layer = gl?.let { runCatching { BannerLayer(it,options.bottom,options.corner) }.getOrNull() }
+                }
                 val hint = when {
                     read && options.volume > 0 && speech.isEmpty() -> "Instala una voz sin conexión en español en los ajustes de Android."
                     !preview && visible && layer == null -> "No se pudo cargar la animación."
@@ -185,5 +189,6 @@ internal class AlertDirector(
         mixer.play(null)
         monitor.stop()
         layer?.close()
+        layer = null
     }
 }

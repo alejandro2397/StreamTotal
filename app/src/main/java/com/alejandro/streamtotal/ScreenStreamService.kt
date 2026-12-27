@@ -35,6 +35,8 @@ class ScreenStreamService : Service() {
     companion object {
         const val ACTION_START = "com.alejandro.streamtotal.START_SCREEN"
         const val ACTION_STOP = "com.alejandro.streamtotal.STOP_SCREEN"
+        const val EXTRA_SAFE = "safe_start"
+        internal const val STARTUP_STAGE = "gaming_startup_stage"
         const val EXTRA_RESULT_CODE = "result_code"
         const val EXTRA_DATA = "projection_data"
         const val EXTRA_URL = "rtmp_url"
@@ -98,6 +100,17 @@ class ScreenStreamService : Service() {
         private var fps: Int? = null
         private var fpsAt = 0L
         private var alerts: AlertDirector? = null
+        private var alertsStarted = false
+        private var startupDone = false
+        private var lastStage: String? = null
+
+        // Keep only a fixed stage label, never exception messages, URLs or keys.
+        private fun stage(label: String?) {
+            if (lastStage == label) return
+            lastStage = label
+            getSharedPreferences("gaming_health", MODE_PRIVATE)
+                .edit().putString(STARTUP_STAGE, label).apply()
+        }
         private val outputs = RtmpOutputs()
         private var count = 0
         @Volatile private var closed = false
@@ -138,6 +151,7 @@ class ScreenStreamService : Service() {
                 startForeground(NOTIFICATION_ID, notification(preparing.status))
             }
             current.value = preparing
+            stage("captura de pantalla")
             acquireWakeLock()
             val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             val capture = manager.getMediaProjection(resultCode, data)
@@ -150,7 +164,9 @@ class ScreenStreamService : Service() {
                 override fun onStop() = event { finish("Android detuvo la captura de pantalla") }
             })
             val prefs = securePreferences(applicationContext)
-            val options = alertOptions(prefs)
+            val safe = intent.getBooleanExtra(EXTRA_SAFE, false)
+            val options = gamingAlerts(alertOptions(prefs), safe)
+            stage("audio y video")
             val mixer = AlertMixer()
             val input = when {
                 internal && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ->
@@ -189,9 +205,17 @@ class ScreenStreamService : Service() {
                     fpsAt = SystemClock.elapsedRealtime()
                 }
             }
+            encoder.getGlInterface().setRenderErrorCallback(object : com.pedro.library.view.RenderErrorCallback {
+                private val reported = java.util.concurrent.atomic.AtomicBoolean(false)
+                override fun onRenderError(error: RuntimeException) {
+                    if (reported.compareAndSet(false, true)) event {
+                        finish("Falló el video. Prueba Inicio seguro en 360p.")
+                    }
+                }
+            })
             encoder.getGlInterface().setForceRender(true, if (light) 8 else 15)
             encoder.getGlInterface().setCameraOrientation(0)
-            alerts = Audience.begin(applicationContext, options, mixer, encoder.getGlInterface())
+            stage("conexión al servidor")
             outputs.begin(applicationContext, options, urls, video.bitrate, reconnect, audio is NoAudioSource,
                 client = { encoder.getStreamClient(MultiType.RTMP, it) },
                 setRate = { encoder.setVideoBitrateOnFly(it) },
@@ -200,7 +224,23 @@ class ScreenStreamService : Service() {
                 report = { next ->
                     if (session === this) {
                         journal.update(next, SystemClock.elapsedRealtime())
-                        alerts?.connection(next.sending, next.counts)
+                        if (next.sending && !startupDone) {
+                            startupDone = true
+                            stage(if (options.enabled || options.checkVideo) "alertas y verificación" else "primeros segundos")
+                            main.postDelayed({ if (session === this) stage(null) }, 10_000L)
+                        }
+                        if (next.sending && options.enabled && !alertsStarted) {
+                            alertsStarted = true
+                            alerts = runCatching {
+                                Audience.begin(applicationContext, options, mixer, encoder.getGlInterface())
+                            }.getOrNull()
+                        }
+                        try {
+                            alerts?.connection(next.sending, next.counts)
+                        } catch (_: Exception) {
+                            Audience.end(alerts)
+                            alerts = null
+                        }
                         if (next.running) {
                             val recent = fps?.takeIf { SystemClock.elapsedRealtime() - fpsAt < 3000L && next.sending }
                             publish(next.copy(encodedFps = recent))
@@ -210,7 +250,7 @@ class ScreenStreamService : Service() {
                         }
                     }
                 })
-            if (Settings.canDrawOverlays(this@ScreenStreamService)) {
+            if (!safe && Settings.canDrawOverlays(this@ScreenStreamService)) {
                 runCatching { startService(Intent(this@ScreenStreamService, FloatingControlService::class.java)) }
             }
             worker.execute {
@@ -227,6 +267,7 @@ class ScreenStreamService : Service() {
 
         fun close() {
             closed = true
+            stage(null)
             outputs.clear()
             Audience.end(alerts)
             alerts = null
@@ -247,8 +288,10 @@ class ScreenStreamService : Service() {
         if (previous.status == next.status && now - notifiedAt < 5_000L) return
         notifiedAt = now
         val text = if (next.sending) "${next.status} · ${next.rateText}" else next.status
-        (getSystemService(NOTIFICATION_SERVICE) as NotificationManager)
-            .notify(NOTIFICATION_ID, notification(text))
+        runCatching {
+            (getSystemService(NOTIFICATION_SERVICE) as NotificationManager)
+                .notify(NOTIFICATION_ID, notification(text))
+        }
     }
 
     private fun finish(message: String) {

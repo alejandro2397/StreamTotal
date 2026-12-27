@@ -177,11 +177,14 @@ internal class LocalNarrator(private val context: Context) {
             }
         } finally {
             pending.remove(id)
-            if (!done.isCompleted) engine.stop()
+            if (!done.isCompleted) runCatching { engine.stop() }
             file.delete()
         }
     }
-    fun close() { engine.stop(); engine.shutdown() }
+    fun close() {
+        runCatching { engine.stop() }
+        runCatching { engine.shutdown() }
+    }
 }
 
 internal class Monitor {
@@ -198,7 +201,9 @@ internal class Monitor {
         if (player.write(sound, 0, sound.size) > 0) player.play()
     }
     fun stop() {
-        track?.let { runCatching { it.stop() }; it.release() }
+        val old = track ?: return
         track = null
+        runCatching { old.stop() }
+        runCatching { old.release() }
     }
 }

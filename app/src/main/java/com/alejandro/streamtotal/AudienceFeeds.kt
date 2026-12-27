@@ -38,8 +38,15 @@ internal class AudienceFeeds(
         .pingInterval(25, TimeUnit.SECONDS).build()
     private var socket: WebSocket? = null
     private var reconnect = 0
+    private var closed = false
+
+    companion object {
+        // Socket cancellation and TLS shutdown can perform network I/O.
+        private val cleanup = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    }
 
     fun start() {
+        if (closed) return
         val target = youtubeTarget(config.youtube)
         val yt = "YouTube"
         if (target != null && config.googleKey.isNotBlank()) {
@@ -82,9 +89,23 @@ internal class AudienceFeeds(
     }
 
     private suspend fun read(request: Request) = withContext(Dispatchers.IO) {
-        http.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) throw apiError(response.code, response.peekBody(16_384L).string())
-            JSONObject(response.body?.string() ?: throw IOException())
+        val call = http.newCall(request)
+        // Also cancel an in-flight video check when its caller leaves the screen.
+        suspendCancellableCoroutine<JSONObject> { continuation ->
+            continuation.invokeOnCancellation { cleanup.launch { runCatching { call.cancel() } } }
+            call.enqueue(object : okhttp3.Callback {
+                override fun onFailure(call: okhttp3.Call, e: IOException) {
+                    continuation.resumeWith(Result.failure(e))
+                }
+                override fun onResponse(call: okhttp3.Call, response: Response) {
+                    continuation.resumeWith(runCatching {
+                        response.use {
+                            if (!it.isSuccessful) throw apiError(it.code, it.peekBody(16_384L).string())
+                            JSONObject(it.body?.string() ?: throw IOException())
+                        }
+                    })
+                }
+            })
         }
     }
 
@@ -103,6 +124,7 @@ internal class AudienceFeeds(
                     status(source, e.hint)
                     break
                 } catch (e: Exception) {
+                    ensureActive()
                     if (e is ApiError && e.code in listOf(400,401,403,404,410)) {
                         status(source, "Error ${e.code}. Revisa el directo, los permisos y la cuota.")
                         break
@@ -163,10 +185,17 @@ internal class AudienceFeeds(
     }
 
     fun close() {
-        scope.cancel()
-        socket?.cancel()
+        if (closed) return
+        closed = true
+        val oldSocket = socket
         socket = null
-        http.dispatcher.cancelAll()
-        http.connectionPool.evictAll()
+        scope.cancel()
+        // Each feed owns its own client. Never close the live client's sockets
+        // when a preview is disposed, and never evict a TLS pool on Main.
+        cleanup.launch {
+            runCatching { oldSocket?.cancel() }
+            runCatching { http.dispatcher.cancelAll() }
+            runCatching { http.connectionPool.evictAll() }
+        }
     }
 }

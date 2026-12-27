@@ -8,6 +8,44 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 class AudienceTest {
+    @Test fun leavingAlertsStopsChatBeforeGamingEvenIfNetworkCleanupFails() {
+        val events = mutableListOf<String>()
+        val trial = ChatTrial()
+        val timeout = trial.attach(
+            { events += "feed"; throw IllegalStateException("socket closed") },
+            { events += "voice" }
+        )
+        trial.stop()
+        events += "gaming"
+        timeout()
+        trial.stop()
+        assertEquals(listOf("feed", "voice", "gaming"), events)
+    }
+
+    @Test fun staleTrialTimeoutCannotCloseNextPlayer() {
+        val trial = ChatTrial()
+        var stopped = 0
+        val first = trial.attach({}, { stopped++ })
+        val second = trial.attach({}, { stopped++ })
+        first()
+        assertEquals(1, stopped)
+        second()
+        trial.stop()
+        assertEquals(2, stopped)
+    }
+
+    @Test fun channelChatWorksWithoutVideoVerificationAndSafeStartIsTemporary() {
+        val saved = AlertOptions(enabled = true, readChat = true, checkVideo = true,
+            youtube = "@AleFF", googleKey = "example", gameChat = true)
+        assertEquals("@AleFF", youtubeTarget(saved.youtube)?.handle)
+        assertEquals(VideoCheck.NEED_LINK, checkSetup(saved))
+        val safe = gamingAlerts(saved, true)
+        assertFalse(safe.enabled)
+        assertEquals(VideoCheck.OFF, checkSetup(safe))
+        assertSame(saved, gamingAlerts(saved, false))
+        assertTrue(saved.enabled && saved.gameChat && saved.readChat)
+    }
+
     @Test fun recognizeOnlyYoutubeVideoLinks() {
         val id = "A1b2C3d4_E-"
         listOf(id, "https://youtu.be/$id?t=2", "https://www.youtube.com/watch?v=$id&x=y",
