@@ -305,4 +305,102 @@ class GamingTest {
         assertEquals("3",q.next()?.id)
         assertNull(q.next())
     }
+
+    @Test fun countersFollowTheSelectedActiveVideoAndHandleAbsentValues() {
+        val id = "AbcD123_xyz"
+        val row = JSONObject("""{"id":"$id","snippet":{"liveBroadcastContent":"live"},
+            "status":{"privacyStatus":"public"},"liveStreamingDetails":{"actualStartTime":"time","concurrentViewers":"328"},
+            "statistics":{"likeCount":"0","viewCount":"9000"}}""")
+        val page = JSONObject().put("items", org.json.JSONArray().put(row))
+        assertEquals(YouTubeCounts(328L,0L),videoSnapshot(page,id).counts)
+        assertNull(videoSnapshot(page,"wrong").counts)
+        row.getJSONObject("status").put("privacyStatus","unlisted")
+        val details = row.getJSONObject("liveStreamingDetails")
+        details.remove("concurrentViewers")
+        row.getJSONObject("statistics").put("likeCount","4500000000")
+        assertEquals(YouTubeCounts(null,4500000000L),videoSnapshot(page,id).counts)
+        details.put("concurrentViewers","-1")
+        row.remove("statistics")
+        assertEquals(YouTubeCounts(null,null),videoSnapshot(page,id).counts)
+        details.put("actualEndTime","time")
+        assertNull(videoSnapshot(page,id).counts)
+        val query = videoQuery(id)
+        assertTrue(query.getValue("part").contains("statistics"))
+        assertTrue(query.getValue("fields").contains("concurrentViewers"))
+        assertTrue(query.getValue("fields").contains("statistics/likeCount"))
+    }
+
+    @Test fun countsClearWhenYoutubeStopsEvenIfAnotherDestinationIsSending() {
+        val live = GamingState(running=true,bitrate=100,counts=YouTubeCounts(5,2))
+        val partial = combineOutputs(listOf(OutputState("YouTube"),OutputState("Otro","enviando",100)),live,99)
+        assertFalse(partial.youtubeSending)
+        assertNull(partial.counts)
+        assertNull(live.stopped("Fin").counts)
+    }
+
+    @Test fun anonymousIncreasesAreGroupedAndNeverBackfilledAfterReconnect() {
+        val likes = LikeProgress()
+        assertNull(likes.sample(20))
+        assertNull(likes.sample(20))
+        val first = requireNotNull(likes.sample(21))
+        assertEquals(LikeThanks.TOTAL,first.thanks)
+        assertFalse(first.support)
+        assertEquals("¡Gracias por tu like!",first.words())
+        assertNull(likes.sample(20))
+        assertNull(likes.sample(21))
+        assertNull(likes.sample(null))
+        assertNull(likes.sample(30))
+        val batch = requireNotNull(likes.sample(35))
+        assertEquals("¡Gracias por sus likes!",batch.words())
+        assertNotEquals(first.id,batch.id)
+        assertNull(likes.sample(35))
+    }
+
+    @Test fun nameRequiresExplicitYoutubeCommandAndComesFromAuthor() {
+        val row = JSONObject("""{"id":"123","authorDetails":{"displayName":"@Carlos"},
+            "snippet":{"type":"textMessageEvent","authorChannelId":"channel","displayMessage":"!LIKE"}}""")
+        val event = requireNotNull(youtubeEvent(row))
+        assertFalse(AlertQueue(AlertOptions()).add(event))
+        val q = AlertQueue(AlertOptions(thankNamed=true,blocked="spam"))
+        assertFalse(q.add(event.copy(id="fb:5",kind="Facebook")))
+        assertFalse(q.add(event.copy(id="yt:6",message="!like Carlos")))
+        assertFalse(q.add(event.copy(id="yt:7",author="Spam")))
+        assertFalse(q.add(event.copy(id="yt:8",chatAuthorId="")))
+        assertTrue(q.add(event))
+        assertFalse(q.add(event.copy(id="yt:9",author="otro")))
+        val named = requireNotNull(q.next())
+        assertEquals("Carlos, gracias por tu like.",named.words())
+        assertFalse(named.support)
+        assertEquals("",named.chatAuthorId)
+        assertTrue(q.add(event.copy(id="yt:10",chatAuthorId="different")))
+        q.remove("yt:10")
+        assertNull(q.next())
+    }
+
+    @Test fun namedThanksSuppressNearbyAggregatesAndPaidMessagesKeepPriority() {
+        var now = 100L
+        val q = AlertQueue(AlertOptions(thankNamed=true,thankTotals=true)) { now }
+        val event = AudienceEvent("yt:chat","YouTube","Luis","!like",chatAuthorId="channel")
+        val tracker = LikeProgress()
+        tracker.sample(1)
+        assertTrue(q.add(requireNotNull(tracker.sample(2))))
+        assertTrue(q.add(event))
+        assertFalse(q.add(requireNotNull(tracker.sample(3))))
+        assertTrue(q.add(event.copy(id="yt:paid",support=true,kind="Super Chat")))
+        assertTrue(requireNotNull(q.next()).support)
+        assertEquals(LikeThanks.NAMED, q.next()?.thanks)
+        assertNull(q.next())
+        now += 30_000
+        assertTrue(q.add(requireNotNull(tracker.sample(4))))
+    }
+
+    @Test fun likeMelodyDucksWhenVoiceEntersAndRespectsVolume() {
+        val tune = ShortArray(SAMPLE_RATE) { 1000 }
+        val voice = shortArrayOf(2000)
+        val mix = soundtrack(tune,voice,100,like=true)
+        assertEquals(660,mix.first().toInt())
+        assertEquals(2200,mix[SAMPLE_RATE*35/100].toInt())
+        assertTrue(soundtrack(tune,voice,0,like=true).isEmpty())
+        assertArrayEquals(voice,soundtrack(shortArrayOf(),voice,100,like=true))
+    }
 }

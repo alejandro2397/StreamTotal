@@ -270,11 +270,13 @@ private fun StudioScreen() {
 
     val cameraOutputs = remember { RtmpOutputs() }
     val cameraMixer = remember { AlertMixer() }
+    var cameraCounts by remember { mutableStateOf<YouTubeCounts?>(null) }
     var cameraAlerts by remember { mutableStateOf<AlertDirector?>(null) }
     fun endCamera(message: String) {
         cameraOutputs.clear()
         Audience.end(cameraAlerts)
         cameraAlerts = null
+        cameraCounts = null
         camera?.let { cam ->
             if (cam.isRecording) runCatching { cam.stopRecord() }
             if (cam.isStreaming) {
@@ -404,7 +406,7 @@ private fun StudioScreen() {
                 destination1, { destination1 = it },
                 destination2, { destination2 = it },
                 title, { title = it },
-                isStreaming, isRecording, muted,
+                isStreaming, isRecording, muted, cameraCounts,
                 onStart = {
                     if (gaming.running) {
                         android.widget.Toast.makeText(context, "Primero detén Gaming", android.widget.Toast.LENGTH_SHORT).show()
@@ -436,7 +438,8 @@ private fun StudioScreen() {
                             requestFrame = { multi.requestKeyFrame() },
                             stopOne = { index -> runCatching { multi.stopStream(MultiType.RTMP, index) } },
                             report = { state ->
-                                cameraAlerts?.connection(state.sending)
+                                cameraCounts = state.counts
+                                cameraAlerts?.connection(state.sending, state.counts)
                                 if (!state.running) endCamera(state.status)
                                 else {
                                     status = state.status
@@ -671,12 +674,15 @@ private fun LivePanel(
     destination1: String, onDestination1: (String) -> Unit,
     destination2: String, onDestination2: (String) -> Unit,
     title: String, onTitle: (String) -> Unit,
-    isStreaming: Boolean, isRecording: Boolean, muted: Boolean,
+    isStreaming: Boolean, isRecording: Boolean, muted: Boolean, cameraCounts: YouTubeCounts?,
     onStart: () -> Unit, onStop: () -> Unit, onMute: () -> Unit,
     onSwitch: () -> Unit, onRecord: () -> Unit
 ) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
-        if (isStreaming) LiveAlerts()
+        if (isStreaming) {
+            cameraCounts?.let { YouTubeScore(it) }
+            LiveAlerts()
+        }
         Text("Transmisión", style = MaterialTheme.typography.headlineSmall, color = Color(0xFF1D1A22))
         Text(
             if (isStreaming) "Mantén esta pantalla abierta mientras transmites con la cámara."
@@ -815,6 +821,7 @@ private fun GamingPanel(
                                 style = MaterialTheme.typography.titleSmall)
                             Text(value.hint, color = Color.White, style = MaterialTheme.typography.bodySmall)
                         }
+                        transport.counts?.let { YouTubeScore(it) }
                         if (transport.backpressure) Text("Subida saturada · ajustando calidad", color = Color(0xFFFFDF98))
                         Text(transport.stats, color = Color(0xFFDED5FF),style = MaterialTheme.typography.bodySmall)
                     }
@@ -857,7 +864,7 @@ private fun GamingPanel(
                 DestinationEditor(0, server, streamKey, onServer, onStreamKey)
                 if (dual) DestinationEditor(1, secondServer, secondKey, onSecondServer, onSecondKey)
                 if (destinationLabel(server,0) == "YouTube" || (dual && destinationLabel(secondServer,1) == "YouTube")) {
-                    Text("Enviando indica tráfico desde el teléfono. Para comprobar si tu video es público, ve a Alertas → YouTube y activa Verificar video.",
+                    Text("Enviando indica tráfico desde el teléfono. Para comprobar si tu video es público, ve a Alertas → YouTube y activa Verificar video para ver espectadores y Me gusta.",
                         color = StreamPurpleDark,style = MaterialTheme.typography.bodySmall)
                 }
             }
@@ -1123,13 +1130,13 @@ private fun BubblePreview() {
     }
     if (expanded) {
         val example = remember {
-            GamingState("YouTube",true,1_600_000L,1L,listOf(OutputState("YouTube","enviando",1_600_000L)))
+            GamingState("YouTube",true,1_600_000L,1L,listOf(OutputState("YouTube","enviando",1_600_000L)), counts = YouTubeCounts(23, 12))
         }
-        Text("Prueba sin emitir. Morado indica envío y verde indica que el video elegido figura en vivo y público. Arrastra la burbuja al borde que prefieras. Silenciar corta todo el audio enviado, incluido el juego, el micrófono y los avisos.",
+        Text("Prueba sin emitir con cifras de ejemplo. Morado indica envío y verde indica que el video elegido figura en vivo y público. Arrastra la burbuja al borde que prefieras. Silenciar corta todo el audio enviado, incluido el juego, el micrófono y los avisos.",
             style = MaterialTheme.typography.bodySmall, color = Color.DarkGray)
         Box(Modifier.fillMaxWidth(),contentAlignment = Alignment.Center) {
             AndroidView(modifier = Modifier.width(242.dp), factory = { ctx ->
-                FloatingPanel(ctx, true) { action ->
+                FloatingPanel(ctx, true, true) { action ->
                     hint = when (action) {
                         PadAction.SOUND -> { muted = !muted; if (muted) "Audio silenciado" else "Audio activo" }
                         PadAction.ALERTS -> { paused = !paused; if (paused) "Avisos en pausa" else "Avisos activos" }

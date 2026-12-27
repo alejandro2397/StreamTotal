@@ -1,4 +1,14 @@
-# StreamTotal 0.4.4 · Alertas y voz
+# StreamTotal 0.5.1 · Alertas y voz
+
+## Espectadores, likes y saludos de YouTube
+
+1. En **Alertas → YouTube** pega el enlace exacto del video en directo y tu clave de YouTube Data API v3. Toca **Consultar estado del video**. Activa **Verificar video al transmitir** para ver espectadores simultáneos y Me gusta en Gaming, Cámara y el panel de la burbuja. En la prueba de la burbuja las cifras son de ejemplo. Si compartes toda la pantalla, los controles pueden aparecer en el video.
+2. Cada consulta de estado incluye las dos cifras del video elegido y la siguiente se realiza unos 20 segundos después. El indicador «—» significa que falta el dato. Solo se muestran cifras de un video activo, público o no listado. El servicio borra las cifras al desconectarse. El contador depende del enlace y no comprueba que sea el video asociado a tu clave de emisión.
+3. Activa **Activar alertas** y ve a **Me gusta de YouTube**. Con **Agradecer si suben los likes**, el primer total sirve como referencia. Solo se agradecen aumentos sobre el máximo observado durante la sesión. Los incrementos entre consultas se agrupan. La primera lectura tras un corte vuelve a servir de referencia.
+4. Activa **Agradecer por nombre con !like**. Cuando Carlos escribe `!like` en el chat, se oye «Carlos, gracias por tu like». YouTube facilita un total anónimo. El comando solicita el saludo sin verificar quién pulsó Me gusta. Se filtran nombres y repeticiones. La app da prioridad a los aportes y evita repetir un aviso general en los 25 segundos siguientes a una solicitud aceptada. La lectura general del chat puede estar apagada.
+5. En **Alertas** toca **Probar agradecimiento por like** para oír la melodía original y la voz de Android en español. Ajusta **Volumen de alertas** y **Melodía para los likes**. El aviso se mezcla en el audio de la transmisión. Para oírlo también en el teléfono al emitir, usa el monitoreo con audífonos.
+
+Referencias de YouTube Data API sobre [estadísticas de video](https://developers.google.com/youtube/data/reference/rest/v3/videos), [valoración del usuario autorizado](https://developers.google.com/youtube/data/reference/rest/v3/videos/getRating) y [autor del chat](https://developers.google.com/youtube/data/reference/rest/v3/liveChatMessages).
 
 En **Alertas**, toca **Super Chat**, **Chat** o **Probar regalo de YouTube**. Los ejemplos se reproducen en el teléfono y no abren ninguna transmisión. Si falta la voz, instala los datos de una voz en español sin conexión desde los ajustes de texto a voz de Android.
 

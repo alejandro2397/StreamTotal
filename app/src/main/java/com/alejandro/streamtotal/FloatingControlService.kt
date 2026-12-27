@@ -62,7 +62,7 @@ class FloatingControlService : Service() {
         options = alertOptions(securePreferences(applicationContext))
         params = window(WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH)
         params.gravity = Gravity.TOP or Gravity.LEFT
-        panel = FloatingPanel(this, options.enabled, ::action)
+        panel = FloatingPanel(this, options.enabled, options.checkVideo, ::action)
         bubble = LiveBubble(this)
         root = object : FrameLayout(this) {
             override fun dispatchTouchEvent(ev: MotionEvent): Boolean {

@@ -200,7 +200,7 @@ class ScreenStreamService : Service() {
                 report = { next ->
                     if (session === this) {
                         journal.update(next, SystemClock.elapsedRealtime())
-                        alerts?.connection(next.sending)
+                        alerts?.connection(next.sending, next.counts)
                         if (next.running) {
                             val recent = fps?.takeIf { SystemClock.elapsedRealtime() - fpsAt < 3000L && next.sending }
                             publish(next.copy(encodedFps = recent))

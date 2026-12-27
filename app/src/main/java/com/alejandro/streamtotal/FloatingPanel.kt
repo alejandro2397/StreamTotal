@@ -132,10 +132,18 @@ private class Key(context: Context, onTap: () -> Unit) : LinearLayout(context) {
 
 internal enum class PadAction { HIDE, SOUND, GAME, ALERTS, SKIP, MARK, END }
 
-internal class FloatingPanel(context: Context, alerts: Boolean, private val send: (PadAction) -> Unit) :
+internal class FloatingPanel(context: Context, alerts: Boolean, private val showCounts: Boolean, private val send: (PadAction) -> Unit) :
     LinearLayout(context) {
     private val clock = context.label(13f)
     private val detail = context.label(12f,false)
+    private val totals = context.label(12f).apply {
+        gravity = Gravity.CENTER
+        background = context.pill(0xff342e55.toInt(),11)
+        setTextColor(mint)
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+        if (android.os.Build.VERSION.SDK_INT >= 26)
+            setAutoSizeTextTypeUniformWithConfiguration(9,13,1,android.util.TypedValue.COMPLEX_UNIT_SP)
+    }
     private val sound = Key(context) { send(PadAction.SOUND) }
     private val pause = Key(context) { send(PadAction.ALERTS) }
     private val skip = Key(context) { send(PadAction.SKIP) }
@@ -178,6 +186,7 @@ internal class FloatingPanel(context: Context, alerts: Boolean, private val send
         }
         header.addView(hide,LayoutParams(unit,unit))
         addView(header,LayoutParams(-1,unit))
+        if (showCounts) addView(totals,LayoutParams(-1,context.px(30)))
         fun pair(parent: LinearLayout, left: Key, right: Key) {
             val row = LinearLayout(context)
             row.addView(left,LayoutParams(0,-1,1f))
@@ -224,6 +233,12 @@ internal class FloatingPanel(context: Context, alerts: Boolean, private val send
     }
 
     fun render(state: GamingState, elapsed: Long, muted: Boolean?, paused: Boolean, demo: Boolean = false) {
+        if (showCounts) {
+            val counts = state.counts
+            val label = if (counts == null) "YouTube  ·  ${state.publication?.label ?: "Sin datos"}"
+                else "${counts.viewers ?: "—"} viendo     ♥  ${counts.likes ?: "—"} Me gusta"
+            if (totals.text != label) totals.text = label
+        }
         val mode = if (demo) "PRUEBA" else state.headline
         clock.text = if (state.sending) "●  $mode   " + formatTime(elapsed) else "●  $mode"
         clock.setTextColor(if (state.confirmed) mint else if (state.sending && !state.partial) violet else amber)

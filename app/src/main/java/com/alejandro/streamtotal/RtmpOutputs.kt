@@ -87,9 +87,10 @@ internal class RtmpOutputs {
     private fun render() {
         previous = combineOutputs(links.map { it.state }, previous, SystemClock.elapsedRealtime())
         if (previous.youtubeSending) monitor?.start() else monitor?.reset()
-        val check = monitor?.result?.takeIf { previous.youtubeSending }
+        val snapshot = monitor?.result?.takeIf { previous.youtubeSending }
+        val check = snapshot?.check
         val extra = if (check == null) "" else " · " + check.label
-        previous = previous.copy(status = previous.status + extra, publication = check, retries = retries,
+        previous = previous.copy(status = previous.status + extra, publication = check, counts = snapshot?.counts, retries = retries,
             audioDrops = lostAudio, pressureSamples = pressureSamples, droppedFrames = droppedFrames, backpressure = backpressure && previous.sending)
         update(previous)
     }

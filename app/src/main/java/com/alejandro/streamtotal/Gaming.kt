@@ -28,7 +28,8 @@ internal data class GamingState(
     val backpressure: Boolean = false,
     val audioDrops: Long = 0L,
     val pressureSamples: Int = 0,
-    val encodedFps: Int? = null
+    val encodedFps: Int? = null,
+    val counts: YouTubeCounts? = null
 ) {
     val sending get() = running && bitrate > 0L
     val youtubeSending get() = sending && outputs.count { it.label == "YouTube" } == 1 &&

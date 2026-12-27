@@ -25,7 +25,10 @@ internal data class AlertOptions(
     val corner: Int = 0,
     val chatSeconds: Int = 5,
     val checkVideo: Boolean = false,
-    val silentChat: Boolean = false
+    val silentChat: Boolean = false,
+    val thankNamed: Boolean = false,
+    val thankTotals: Boolean = false,
+    val likeMusic: Boolean = true
 ) {
     fun save(p: SharedPreferences) {
         p.edit().putBoolean("alerts", enabled).putBoolean("jingle", music)
@@ -37,7 +40,9 @@ internal data class AlertOptions(
             .putString("fbVideo", facebook).putString("fbRead", pageToken)
             .putString("seTips", elements).putBoolean("gameChat",gameChat)
             .putInt("chatCorner",corner).putInt("chatSeconds",chatSeconds).putBoolean("checkVideo",checkVideo)
-            .putBoolean("silentChat",silentChat).apply()
+            .putBoolean("silentChat",silentChat)
+            .putBoolean("thankNamed",thankNamed).putBoolean("thankTotals",thankTotals)
+            .putBoolean("likeMusic",likeMusic).apply()
     }
     override fun toString() = "AlertOptions(redacted)"
 }
@@ -52,7 +57,8 @@ internal fun alertOptions(p: SharedPreferences) = AlertOptions(
     p.getString("fbVideo","").orEmpty().trim(), p.getString("fbRead","").orEmpty().trim(),
     p.getString("seTips","").orEmpty().trim(),
     p.getBoolean("gameChat", false), p.getInt("chatCorner",0).coerceIn(0,3),
-    p.getInt("chatSeconds",5).coerceIn(3,8), p.getBoolean("checkVideo",false), p.getBoolean("silentChat",false)
+    p.getInt("chatSeconds",5).coerceIn(3,8), p.getBoolean("checkVideo",false), p.getBoolean("silentChat",false),
+    p.getBoolean("thankNamed",false), p.getBoolean("thankTotals",false), p.getBoolean("likeMusic",true)
 )
 
 internal fun videoId(value: String): String? {
@@ -72,12 +78,34 @@ internal fun videoId(value: String): String? {
     return result?.takeIf { id.matches(it) }
 }
 
+internal enum class LikeThanks { NAMED, TOTAL }
+
+// A count is anonymous. The first sample after each break establishes a new baseline.
+internal class LikeProgress {
+    private var previous: Long? = null
+    private var high = 0L
+    private var sequence = 0L
+    fun sample(total: Long?): AudienceEvent? {
+        val last = previous
+        previous = total
+        if (total == null) return null
+        val increased = last != null && total > last && total > high
+        high = maxOf(high,total)
+        if (!increased) return null
+        val words = if (total - requireNotNull(last) == 1L) "¡Gracias por tu like!" else "¡Gracias por sus likes!"
+        return AudienceEvent("total:${++sequence}", "Me gusta", "YouTube", words, thanks = LikeThanks.TOTAL)
+    }
+}
+
 internal data class AudienceEvent(
     val id: String, val kind: String, val author: String, val message: String,
     val amount: String = "", val support: Boolean = false,
-    val allowSpeech: Boolean = true, val queuedAt: Long = 0L
+    val allowSpeech: Boolean = true, val queuedAt: Long = 0L,
+    val chatAuthorId: String = "", val thanks: LikeThanks? = null
 ) {
     fun words(): String = when {
+        thanks == LikeThanks.NAMED -> "${author.removePrefix("@")}, gracias por tu like."
+        thanks == LikeThanks.TOTAL -> message
         !support -> "$author dice. $message"
         kind == "Regalo de YouTube" -> "Gracias, $author, por tu regalo. $message"
         kind == "Membresías regaladas" -> "Gracias, $author, por regalar $amount."
@@ -94,7 +122,8 @@ internal fun youtubeEvent(item: JSONObject): AudienceEvent? {
     val paid = snippet.optJSONObject(if (type == "superChatEvent") "superChatDetails" else "superStickerDetails")
     return when (type) {
         "textMessageEvent" -> AudienceEvent("yt:$id", "YouTube", sender,
-            snippet.optJSONObject("textMessageDetails")?.optString("messageText") ?: snippet.optString("displayMessage"))
+            snippet.optJSONObject("textMessageDetails")?.optString("messageText") ?: snippet.optString("displayMessage"),
+            chatAuthorId = snippet.optString("authorChannelId").ifBlank { item.optJSONObject("authorDetails")?.optString("channelId").orEmpty() })
         "superChatEvent", "superStickerEvent" -> if (paid == null) null else
             AudienceEvent("yt:$id", if (type == "superChatEvent") "Super Chat" else "Super Sticker",
                 sender, paid.optString("userComment"), paid.optString("amountDisplayString"), true)
@@ -144,6 +173,8 @@ internal fun elementsEvent(row: JSONObject): AudienceEvent? {
 internal class AlertQueue(private val options: AlertOptions, private val clock: () -> Long = { System.nanoTime() / 1_000_000L }) {
     private val recent = linkedSetOf<String>()
     private val pending = mutableListOf<AudienceEvent>()
+    private val thanked = linkedSetOf<String>()
+    private var lastNamed: Long? = null
     private val blocked = options.blocked.lowercase(Locale.ROOT).split(',').map { it.trim() }.filter { it.isNotEmpty() }
     private val spam = Regex("""(?i)https?://|www\.|\S+@\S+\.|\d(?:[\s()-]*\d){7,}|(.)\1{8,}""")
     private val whitespace = Regex("""[\s\p{C}]+""")
@@ -166,6 +197,28 @@ internal class AlertQueue(private val options: AlertOptions, private val clock: 
         var body = clean(event.message, 145)
         if (unsafe(body)) body = ""
         expire()
+        // Only an exact opt-in command from a YouTube chat author supplies a name.
+        // Never associate an anonymous change in the counter with a recent chatter.
+        val named = options.thankNamed && event.kind == "YouTube" && event.id.startsWith("yt:") &&
+            !event.support && body.equals("!like",true)
+        if (named || event.thanks == LikeThanks.TOTAL) {
+            if (pending.size >= 20 || pending.count { !it.support } >= 4) return false
+            val now = clock()
+            if (named) {
+                val authorId = event.chatAuthorId
+                if (sender == "Alguien" || sender.removePrefix("@").isBlank() ||
+                    authorId.isBlank() || authorId == "null" || !thanked.add(authorId)) return false
+                if (thanked.size > 2000) thanked.remove(thanked.first())
+                lastNamed = now
+                pending.removeAll { it.thanks == LikeThanks.TOTAL }
+                pending.add(event.copy(author = sender, message = "¡Gracias por tu like!",
+                    kind = "Saludo · !like", thanks = LikeThanks.NAMED, chatAuthorId = "", queuedAt = now))
+            } else {
+                if (!options.thankTotals || lastNamed?.let { now - it < 25_000L } == true) return false
+                pending.add(event.copy(queuedAt = now))
+            }
+            return true
+        }
         val byVoice = body.startsWith("!voz ", true)
         val speak = event.support || !options.commandOnly || byVoice
         if (!event.support) {
@@ -175,7 +228,7 @@ internal class AlertQueue(private val options: AlertOptions, private val clock: 
             if (body.isBlank() || pending.count { !it.support } >= 4 || pending.any { !it.support && it.message.equals(body, true) }) return false
         }
         val safe = event.copy(author = sender, message = body, amount = clean(event.amount, 28),
-            allowSpeech = speak, queuedAt = clock())
+            allowSpeech = speak, queuedAt = clock(), chatAuthorId = "")
         if (pending.size >= 20) {
             val index = pending.indexOfLast { !it.support }
             if (!event.support || index < 0) return false

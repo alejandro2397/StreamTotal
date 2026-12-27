@@ -57,7 +57,7 @@ internal fun AlertsStudio(prefs: SharedPreferences, back: () -> Unit) {
     var checking by remember { mutableStateOf(false) }
     var listening by remember { mutableStateOf(false) }
     var checkingVideo by remember { mutableStateOf(false) }
-    var videoResult by remember { mutableStateOf<VideoCheck?>(null) }
+    var videoResult by remember { mutableStateOf<VideoSnapshot?>(null) }
     LaunchedEffect(checkingVideo) {
         if (!checkingVideo) return@LaunchedEffect
         try {
@@ -119,13 +119,14 @@ internal fun AlertsStudio(prefs: SharedPreferences, back: () -> Unit) {
             demo = AudienceStatus()
         }
     }
-    fun test(paid: Boolean, gift: Boolean = false) {
+    fun test(paid: Boolean, gift: Boolean = false, like: Boolean = false) {
         preview?.close()
         demo = AudienceStatus()
-        val sample = if (gift) AudienceEvent("demo", "Regalo de YouTube", "Luis", "Flor de prueba", "10 joyas", true)
+        val sample = if (like) AudienceEvent("yt:example","YouTube","Carlos","!like",chatAuthorId = "example")
+            else if (gift) AudienceEvent("demo", "Regalo de YouTube", "Luis", "Flor de prueba", "10 joyas", true)
             else if (paid) AudienceEvent("demo", "PRUEBA · SUPER CHAT", "Andrea", "¡Vamos, Ale! Saludos desde Izalco.", "2 USD", true)
             else AudienceEvent("demo", "PRUEBA · CHAT", "Mario", "!voz ¡Qué buen partido, Ale!")
-        preview = AlertDirector(context, o.copy(readChat = true, commandOnly = false, blocked = ""),
+        preview = AlertDirector(context, o.copy(readChat = true, commandOnly = false, blocked = "", thankNamed = true),
             AlertMixer(), null) { demo = it }.also { it.receive(sample) }
     }
     Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
@@ -152,8 +153,10 @@ internal fun AlertsStudio(prefs: SharedPreferences, back: () -> Unit) {
                 }
                 Button(onClick = { test(true, true) }, enabled = !listening, modifier = Modifier.fillMaxWidth(),
                     colors = ButtonDefaults.buttonColors(containerColor = purple)) { Text("Probar regalo de YouTube") }
+                OutlinedButton(onClick = { test(false, like = true) }, enabled = !listening, modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)) { Text("♥   Probar agradecimiento por like") }
                 Text(if (listening) "Prueba con el chat real. Solo se escucha en este teléfono."
-                    else "Estos tres ejemplos no envían dinero ni inician un directo.",
+                    else "Estos ejemplos no envían dinero ni inician un directo.",
                     color = Color(0xFFE4DDF7), style = MaterialTheme.typography.bodySmall)
                 if (demo.voiceHint.isNotEmpty()) Text(demo.voiceHint, color = Color(0xFFFFD6AB))
             }
@@ -187,6 +190,8 @@ internal fun AlertsStudio(prefs: SharedPreferences, back: () -> Unit) {
             }
             HorizontalDivider()
             StudioToggle("Verificar video al transmitir",o.checkVideo,true) { save(o.copy(checkVideo=it)) }
+            Text("Muestra espectadores y Me gusta en Gaming, Cámara y el panel flotante. Se actualizan aproximadamente cada 20 s. Una raya indica que YouTube no facilitó la cifra.",
+                color = night, style = MaterialTheme.typography.bodySmall)
             Text("Usa el enlace exacto de cada directo y tu clave API de Google. La consulta es opcional, consume cuota y funciona aunque desactives el chat. Nunca pegues la clave RTMPS aquí.",
                 color = grey, style = MaterialTheme.typography.bodySmall)
             if (o.checkVideo && checkSetup(o) != VideoCheck.CHECKING)
@@ -197,7 +202,8 @@ internal fun AlertsStudio(prefs: SharedPreferences, back: () -> Unit) {
                     Text(if (checkingVideo) "Consultando…" else "Consultar estado del video")
                 }
                 videoResult?.let {
-                    Text(it.label + " · " + it.hint, color = if (it == VideoCheck.PUBLIC) Color(0xFF086348) else grey)
+                    Text(it.check.label + " · " + it.check.hint, color = if (it.check == VideoCheck.PUBLIC) Color(0xFF086348) else grey)
+                    it.counts?.let { numbers -> YouTubeScore(numbers) }
                 }
                 HelpLink("Abrir video en YouTube","https://www.youtube.com/watch?v=${videoId(o.youtube)}")
             }
@@ -220,6 +226,23 @@ internal fun AlertsStudio(prefs: SharedPreferences, back: () -> Unit) {
             StudioToggle("Leer el chat en voz alta", o.readChat, true) { save(o.copy(readChat=it)) }
             Text("YouTube envía los Super Chats, stickers, membresías y regalos disponibles en tu directo. No necesitas StreamElements para estos avisos.",
                 color = grey, style = MaterialTheme.typography.bodySmall)
+        }
+        AlertSection("Me gusta de YouTube") {
+            StudioToggle("Agradecer por nombre con !like", o.thankNamed, true) { save(o.copy(thankNamed=it)) }
+            Text("Si Carlos escribe !like en el chat, se oye «Carlos, gracias por tu like». YouTube no revela quién pulsó Me gusta. El saludo responde al mensaje y se limita a uno por cuenta durante la sesión.",
+                style = MaterialTheme.typography.bodySmall, color = grey)
+            StudioToggle("Agradecer si suben los likes", o.thankTotals, true) { save(o.copy(thankTotals=it)) }
+            Text("Cuando aumenta el total, se oye un agradecimiento sin nombre. Varios likes entre consultas se agrupan.",
+                style = MaterialTheme.typography.bodySmall, color = grey)
+            StudioToggle("Melodía para los likes", o.likeMusic, true) { save(o.copy(likeMusic=it)) }
+            if (o.thankNamed || o.thankTotals) {
+                if (!o.enabled) Text("Activa las alertas en la sección de YouTube.",color = Color(0xFFA62349))
+                if (!validYoutube) Text("Configura el video y la clave API de Google.",color = Color(0xFFA62349))
+                if (o.thankTotals && checkSetup(o) != VideoCheck.CHECKING)
+                    Text("Para detectar aumentos, activa Verificar video al transmitir y usa el enlace exacto del directo.",color = Color(0xFFA62349))
+                if (o.volume == 0) Text("Sube el volumen de alertas para escuchar los saludos.",color = Color(0xFFA62349))
+            }
+            Text("Usa el volumen de alertas. La lectura general del chat puede quedar apagada.", style = MaterialTheme.typography.bodySmall, color = grey)
         }
         AlertSection("Durante el directo") {
             Text(if (sources.isEmpty()) "Configura al menos una fuente abajo. La clave de transmisión no incluye el chat."
@@ -342,6 +365,21 @@ internal fun LiveAlerts() {
         }
         state.recent.take(3).forEach {
             Text("${it.kind} · ${it.author}  ${it.amount}", style = MaterialTheme.typography.bodyMedium)
+        }
+    }
+}
+
+@Composable
+internal fun YouTubeScore(values: YouTubeCounts) {
+    Row(Modifier.fillMaxWidth().background(night, RoundedCornerShape(16.dp)).padding(horizontal = 12.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.weight(1f)) {
+            Text("Espectadores", style = MaterialTheme.typography.labelMedium, color = Color(0xFFC6BDF0))
+            Text(values.viewers?.toString() ?: "—", style = MaterialTheme.typography.titleLarge, color = Color(0xFF69F6CD))
+        }
+        Column(Modifier.weight(1f)) {
+            Text("♥  Me gusta", style = MaterialTheme.typography.labelMedium, color = Color(0xFFFFBACC))
+            Text(values.likes?.toString() ?: "—", style = MaterialTheme.typography.titleLarge, color = Color.White)
         }
     }
 }

@@ -49,22 +49,39 @@ internal fun checkSetup(o: AlertOptions): VideoCheck = when {
     else -> VideoCheck.CHECKING
 }
 
-internal suspend fun checkOnce(context: Context, options: AlertOptions): VideoCheck {
-    val id = videoId(options.youtube) ?: return VideoCheck.NEED_LINK
-    if (options.googleKey.isBlank()) return VideoCheck.NEED_KEY
+internal data class YouTubeCounts(val viewers: Long?, val likes: Long?)
+internal data class VideoSnapshot(val check: VideoCheck, val counts: YouTubeCounts? = null)
+
+// An omitted counter is not a confirmed zero. Only use the selected, active broadcast.
+internal fun videoSnapshot(response: JSONObject, id: String): VideoSnapshot {
+    val check = videoCheck(response,id)
+    if (check != VideoCheck.PUBLIC && check != VideoCheck.UNLISTED) return VideoSnapshot(check)
+    val item = response.getJSONArray("items").getJSONObject(0)
+    fun count(group: String, key: String) = item.optJSONObject(group)?.optString(key)
+        ?.toLongOrNull()?.takeIf { it >= 0 }
+    return VideoSnapshot(check, YouTubeCounts(
+        count("liveStreamingDetails","concurrentViewers"), count("statistics","likeCount")))
+}
+
+internal fun videoQuery(id: String) = mapOf(
+    "id" to id, "part" to "snippet,status,liveStreamingDetails,statistics",
+    "fields" to "items(id,snippet/liveBroadcastContent,status/privacyStatus,liveStreamingDetails(actualStartTime,actualEndTime,concurrentViewers),statistics/likeCount)"
+)
+
+internal suspend fun checkOnce(context: Context, options: AlertOptions): VideoSnapshot {
+    val id = videoId(options.youtube) ?: return VideoSnapshot(VideoCheck.NEED_LINK)
+    if (options.googleKey.isBlank()) return VideoSnapshot(VideoCheck.NEED_KEY)
     val api = AudienceFeeds(context.applicationContext,options,{}, {}, { _,_ -> })
     return try {
-        val page = api.google("videos", mapOf("id" to id, "part" to "snippet,status,liveStreamingDetails",
-            "fields" to "items(id,snippet/liveBroadcastContent,status/privacyStatus,liveStreamingDetails(actualStartTime,actualEndTime))"))
-        videoCheck(page,id)
+        videoSnapshot(api.google("videos", videoQuery(id)),id)
     } catch (e: CancellationException) {
         throw e
     } catch (e: ApiError) {
-        if (e.code in listOf(400,401,403)) VideoCheck.API else VideoCheck.NETWORK
+        VideoSnapshot(if (e.code in listOf(400,401,403)) VideoCheck.API else VideoCheck.NETWORK)
     } catch (_: YouTubeStop) {
-        VideoCheck.API
+        VideoSnapshot(VideoCheck.API)
     } catch (_: Exception) {
-        VideoCheck.NETWORK
+        VideoSnapshot(VideoCheck.NETWORK)
     } finally {
         api.close()
     }
@@ -75,10 +92,10 @@ internal class PublicationMonitor(
     private val changed: () -> Unit
 ) {
     private var task: Job? = null
-    var result = checkSetup(options)
+    var result = VideoSnapshot(checkSetup(options))
         private set
     fun start() {
-        if (task != null || result != VideoCheck.CHECKING) return
+        if (task != null || result.check != VideoCheck.CHECKING) return
         task = CoroutineScope(Dispatchers.Main).launch {
             // Wait for the first stable samples, and never reuse a result after reconnect.
             delay(2500L)
@@ -87,7 +104,7 @@ internal class PublicationMonitor(
                 ensureActive()
                 result = next
                 changed()
-                if (next == VideoCheck.ENDED || next == VideoCheck.API) break
+                if (next.check == VideoCheck.ENDED || next.check == VideoCheck.API) break
                 delay(20_000L)
             }
         }
@@ -95,6 +112,6 @@ internal class PublicationMonitor(
     fun reset() {
         task?.cancel()
         task = null
-        result = checkSetup(options)
+        result = VideoSnapshot(checkSetup(options))
     }
 }

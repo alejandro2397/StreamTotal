@@ -46,12 +46,16 @@ internal class AlertDirector(
     private val preview = gl == null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val queue = AlertQueue(options)
+    private val likes = LikeProgress()
     private var feeds: AudienceFeeds? = null
     private val layer = gl?.let { runCatching { BannerLayer(it,options.bottom,options.corner) }.getOrNull() }
     private val monitor = Monitor()
     private var narrator: LocalNarrator? = null
     private val music = scope.async(Dispatchers.IO) {
         runCatching { app.resources.openRawResource(R.raw.st_alert).use { samples(it.readBytes()) } }.getOrDefault(shortArrayOf())
+    }
+    private val likeMusic = scope.async(Dispatchers.IO, start = CoroutineStart.LAZY) {
+        runCatching { app.resources.openRawResource(R.raw.st_like).use { samples(it.readBytes()) } }.getOrDefault(shortArrayOf())
     }
     private var status = AudienceStatus()
     private var active: Job? = null
@@ -66,8 +70,13 @@ internal class AlertDirector(
         }
     }
 
-    fun connection(sending: Boolean) {
-        if (preview || closed || sending == streaming) return
+    fun connection(sending: Boolean, counts: YouTubeCounts? = null) {
+        if (preview || closed) return
+        if (options.thankTotals) {
+            val activeLikes = counts?.likes?.takeIf { sending && !status.paused }
+            likes.sample(activeLikes)?.let(::receive)
+        }
+        if (sending == streaming) return
         streaming = sending
         if (!sending) {
             skip()
@@ -102,13 +111,22 @@ internal class AlertDirector(
         active = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 if (!preview) delay(if (event.support) 700L else 2000L)
-                val read = if (event.support) options.readSupport else options.readChat && event.allowSpeech
+                val read = when {
+                    event.support -> options.readSupport
+                    event.thanks != null -> true
+                    else -> options.readChat && event.allowSpeech
+                }
                 val speech = if (read && options.volume > 0) {
                     val voice = narrator ?: LocalNarrator(app).also { narrator = it }
                     voice.render(event.words())
                 } else shortArrayOf()
-                val tone = if (event.support && options.music && options.volume > 0) music.await() else shortArrayOf()
-                val sound = withContext(Dispatchers.Default) { soundtrack(tone, speech, options.volume) }
+                val tone = when {
+                    options.volume <= 0 -> shortArrayOf()
+                    event.thanks != null && options.likeMusic -> likeMusic.await()
+                    event.support && options.music -> music.await()
+                    else -> shortArrayOf()
+                }
+                val sound = withContext(Dispatchers.Default) { soundtrack(tone, speech, options.volume, like = event.thanks != null) }
                 val soundTime = 400L + sound.size * 1000L / SAMPLE_RATE
                 val duration = if (event.support) maxOf(5400L,soundTime) else options.chatSeconds * 1000L
                 val cue = Cue(event, SystemClock.elapsedRealtime(), duration)
@@ -153,6 +171,7 @@ internal class AlertDirector(
     fun pause() {
         change(status.copy(paused = !status.paused))
         if (status.paused) {
+            likes.sample(null)
             queue.clear()
             skip()
         } else pump()

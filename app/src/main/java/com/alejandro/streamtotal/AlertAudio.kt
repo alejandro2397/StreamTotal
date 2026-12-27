@@ -55,9 +55,9 @@ internal fun samples(bytes: ByteArray): ShortArray {
     error("Audio sin muestras")
 }
 
-internal fun soundtrack(music: ShortArray, voice: ShortArray, volume: Int): ShortArray {
+internal fun soundtrack(music: ShortArray, voice: ShortArray, volume: Int, like: Boolean = false): ShortArray {
     if (volume <= 0) return shortArrayOf()
-    val start = if (music.isEmpty()) 0 else SAMPLE_RATE * 7 / 10
+    val start = if (music.isEmpty()) 0 else if (like) SAMPLE_RATE * 35 / 100 else SAMPLE_RATE * 7 / 10
     val gain = volume.coerceIn(0,100) / 100f
     return ShortArray(maxOf(music.size, start + voice.size)) { i ->
         val spoken = if (i - start in voice.indices) voice[i - start].toInt() else 0
