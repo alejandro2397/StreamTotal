@@ -8,6 +8,25 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 class AudienceTest {
+    @Test fun leavingAlertsRejectsLateResourcesAndReleasesOnlyOnce() {
+        val trial = ChatTrial()
+        val log = mutableListOf<String>()
+        val end = trial.attach({ assertTrue(trial.disposed); log += "feed" }, { log += "player" })
+        trial.dispose()
+        end()
+        trial.dispose()
+        trial.attach({ log += "lateFeed" }, { log += "latePlayer" })()
+        assertEquals(listOf("feed","player","lateFeed","latePlayer"), log)
+    }
+
+    @Test fun returnCodeOmitsSecrets() {
+        val cause = IllegalStateException("secret https://example.org/private")
+        cause.stackTrace = arrayOf(StackTraceElement("com.alejandro.streamtotal.MainActivityKt",
+            "example", "MainActivity.kt", 321))
+        assertEquals("G54-IllegalStateException-MainActivity-321",
+            ReturnDiagnostic.code(RuntimeException("secret",cause)))
+    }
+
     @Test fun leavingAlertsStopsChatBeforeGamingEvenIfNetworkCleanupFails() {
         val events = mutableListOf<String>()
         val trial = ChatTrial()

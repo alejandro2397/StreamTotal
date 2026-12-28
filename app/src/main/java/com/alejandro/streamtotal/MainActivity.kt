@@ -12,6 +12,11 @@ import android.provider.Settings
 import android.media.projection.MediaProjectionManager
 import android.view.SurfaceHolder
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -54,6 +59,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        ReturnDiagnostic.install(applicationContext)
         permissionsGranted = hasPermissions()
         setContent {
             StreamTotalTheme {
@@ -162,9 +168,9 @@ private val socialPresets = listOf(
 )
 
 @Composable
-private fun StudioScreen() {
+internal fun StudioScreen(settings: android.content.SharedPreferences? = null) {
     val context = LocalContext.current
-    val prefs = remember { securePreferences(context) }
+    val prefs = remember(settings) { settings ?: securePreferences(context) }
 
     var destination1 by remember { mutableStateOf(prefs.getString("rtmp1", "") ?: "") }
     var destination2 by remember { mutableStateOf(prefs.getString("rtmp2", "") ?: "") }
@@ -173,6 +179,26 @@ private fun StudioScreen() {
     var title by remember { mutableStateOf(prefs.getString("title", "Mi transmisión") ?: "Mi transmisión") }
     var quality by remember { mutableStateOf(prefs.getString("quality", "720p") ?: "720p") }
     var tab by remember { mutableStateOf("🎮 GAMING") }
+    val trial = remember(tab) { ChatTrial() }
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    fun selectTab(next: String) {
+        if (tab == next) return
+        if (tab == "ALERTAS") {
+            if (next == "🎮 GAMING") ReturnDiagnostic.begin()
+            trial.dispose()
+        }
+        focus.clearFocus(force = true)
+        keyboard?.hide()
+        tab = next
+    }
+    BackHandler(enabled = tab == "ALERTAS") { selectTab("🎮 GAMING") }
+    LaunchedEffect(tab) {
+        if (tab == "🎮 GAMING") {
+            delay(3000L)
+            ReturnDiagnostic.finish()
+        } else ReturnDiagnostic.finish()
+    }
     var socialSlot by remember { mutableIntStateOf(1) }
     var socialNetwork by remember { mutableStateOf(prefs.getString("socialNetwork1", "YouTube") ?: "YouTube") }
     var status by remember { mutableStateOf("Listo para transmitir") }
@@ -190,7 +216,9 @@ private fun StudioScreen() {
     var gamingNotice by remember {
         val health = context.getSharedPreferences("gaming_health", Context.MODE_PRIVATE)
         val interrupted = if (gaming.running) null else health.getString(ScreenStreamService.STARTUP_STAGE, null)
-        mutableStateOf(interrupted?.let { "Se interrumpió el inicio durante $it. Prueba Inicio seguro." })
+        val code = ReturnDiagnostic.consume(context)
+        mutableStateOf(code?.let { "Fallo al volver a Gaming · $it" }
+            ?: interrupted?.let { "Se interrumpió el inicio durante $it. Prueba Inicio seguro." })
     }
     var safeStart by rememberSaveable { mutableStateOf(false) }
     var pendingCapture by rememberSaveable { mutableStateOf(false) }
@@ -401,7 +429,7 @@ private fun StudioScreen() {
             ).forEach { item ->
                 FilterChip(
                     selected = tab == item.first,
-                    onClick = { tab = item.first },
+                    onClick = { selectTab(item.first) },
                     enabled = (!gaming.running || item.first == "🎮 GAMING") && (!isStreaming || item.first != "ALERTAS"),
                     shape = RoundedCornerShape(14.dp),
                     colors = FilterChipDefaults.filterChipColors(
@@ -414,11 +442,81 @@ private fun StudioScreen() {
             }
         }
 
-        key(tab) {
-        Column(if (tab == "🎮 GAMING") Modifier.fillMaxSize()
-            else Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+        Box(Modifier.fillMaxWidth().weight(1f)) {
+        if (tab == "🎮 GAMING" || tab == "ALERTAS") {
+            GamingHost(visible = tab == "🎮 GAMING") {
+                GamingPanel(
+                    prefs = prefs,
+                    running = gaming.running,
+                    transport = gaming,
+                    pendingCapture = pendingCapture,
+                    safeStart = safeStart,
+                    onSafeStart = { safeStart = it },
+                    status = if (gaming.running) gaming.status else gamingNotice ?: gaming.status,
+                    bitrate = gaming.rateText,
+                    elapsed = gamingElapsed,
+                    outputs = gaming.outputs,
+                    server = gamingServer,
+                    onServer = { gamingNotice = "Listo para gaming"; gamingServer = it; prefs.edit().putString("gamingServer", it).apply() },
+                    streamKey = gamingKey,
+                    onStreamKey = { gamingNotice = "Listo para gaming"; gamingKey = it; prefs.edit().putString("gamingKey", it).apply() },
+                    quality = gamingQuality,
+                    audioEnabled = gamingAudio,
+                    onQuality = { gamingQuality = it; prefs.edit().putString("gamingQuality", it).apply() },
+                    onAudio = { gamingAudio = it; prefs.edit().putBoolean("gamingAudio", it).apply() },
+                    micEnabled = gamingMic,
+                    onMic = { gamingMic = it; prefs.edit().putBoolean("gamingMic", it).apply() },
+                    autoReconnect = gamingAutoReconnect,
+                    onAutoReconnect = { gamingAutoReconnect = it; prefs.edit().putBoolean("gamingAutoReconnect", it).apply() },
+                    multiDestinations = multiDestinations,
+                    onMultiDestinations = { enabled ->
+                        multiDestinations = enabled
+                        gamingNotice = null
+                        prefs.edit().putBoolean("gamingDual", enabled).apply()
+                        if (enabled) {
+                            if (gamingQuality != "360p") gamingQuality = "480p"
+                            gamingAutoReconnect = true
+                            prefs.edit().putString("gamingQuality", gamingQuality)
+                                .putBoolean("gamingAutoReconnect", true).apply()
+                        }
+                    },
+                    secondServer = secondServer,
+                    secondKey = secondKey,
+                    onSecondServer = { gamingNotice = "Listo para gaming"; secondServer = it; prefs.edit().putString("gamingSecondServer", it).apply() },
+                    onSecondKey = { gamingNotice = "Listo para gaming"; secondKey = it; prefs.edit().putString("gamingSecondKey", it).apply() },
+                    onStart = start@{
+                        if (pendingCapture || gaming.running) return@start
+                        if (isStreaming || isRecording) {
+                            gamingNotice = "Primero detén la transmisión o grabación de cámara"
+                        } else if (targets().isEmpty()) {
+                            gamingNotice = if (multiDestinations) "Revisa las dos URL y claves. Usa destinos distintos."
+                                else "Revisa el servidor RTMP y la clave por separado"
+                        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                        ) {
+                            gamingNotice = "Permite las notificaciones para ver el estado de Gaming"
+                            pendingCapture = true
+                            try {
+                                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            } catch (_: RuntimeException) {
+                                pendingCapture = false
+                                gamingNotice = "No se pudo abrir el permiso de notificaciones."
+                            }
+                        } else {
+                            pendingCapture = true
+                            requestGamingProjection = true
+                        }
+                    },
+                    onStop = {
+                        context.startService(Intent(context, ScreenStreamService::class.java).setAction(ScreenStreamService.ACTION_STOP))
+                    }
+                )
+            }
+        }
+        if (tab != "🎮 GAMING") key(tab) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
         when (tab) {
-            "ALERTAS" -> AlertsStudio(prefs) { tab = "🎮 GAMING" }
+            "ALERTAS" -> AlertsStudio(prefs, trial) { selectTab("🎮 GAMING") }
             "EN VIVO" -> LivePanel(
                 destination1, { destination1 = it },
                 destination2, { destination2 = it },
@@ -536,72 +634,6 @@ private fun StudioScreen() {
                     tab = "EN VIVO"
                 }
             )
-            "🎮 GAMING" -> GamingPanel(
-                prefs = prefs,
-                running = gaming.running,
-                transport = gaming,
-                pendingCapture = pendingCapture,
-                safeStart = safeStart,
-                onSafeStart = { safeStart = it },
-                status = if (gaming.running) gaming.status else gamingNotice ?: gaming.status,
-                bitrate = gaming.rateText,
-                elapsed = gamingElapsed,
-                outputs = gaming.outputs,
-                server = gamingServer,
-                onServer = { gamingNotice = "Listo para gaming"; gamingServer = it; prefs.edit().putString("gamingServer", it).apply() },
-                streamKey = gamingKey,
-                onStreamKey = { gamingNotice = "Listo para gaming"; gamingKey = it; prefs.edit().putString("gamingKey", it).apply() },
-                quality = gamingQuality,
-                audioEnabled = gamingAudio,
-                onQuality = { gamingQuality = it; prefs.edit().putString("gamingQuality", it).apply() },
-                onAudio = { gamingAudio = it; prefs.edit().putBoolean("gamingAudio", it).apply() },
-                micEnabled = gamingMic,
-                onMic = { gamingMic = it; prefs.edit().putBoolean("gamingMic", it).apply() },
-                autoReconnect = gamingAutoReconnect,
-                onAutoReconnect = { gamingAutoReconnect = it; prefs.edit().putBoolean("gamingAutoReconnect", it).apply() },
-                multiDestinations = multiDestinations,
-                onMultiDestinations = { enabled ->
-                    multiDestinations = enabled
-                    gamingNotice = null
-                    prefs.edit().putBoolean("gamingDual", enabled).apply()
-                    if (enabled) {
-                        if (gamingQuality != "360p") gamingQuality = "480p"
-                        gamingAutoReconnect = true
-                        prefs.edit().putString("gamingQuality", gamingQuality)
-                            .putBoolean("gamingAutoReconnect", true).apply()
-                    }
-                },
-                secondServer = secondServer,
-                secondKey = secondKey,
-                onSecondServer = { gamingNotice = "Listo para gaming"; secondServer = it; prefs.edit().putString("gamingSecondServer", it).apply() },
-                onSecondKey = { gamingNotice = "Listo para gaming"; secondKey = it; prefs.edit().putString("gamingSecondKey", it).apply() },
-                onStart = start@{
-                    if (pendingCapture || gaming.running) return@start
-                    if (isStreaming || isRecording) {
-                        gamingNotice = "Primero detén la transmisión o grabación de cámara"
-                    } else if (targets().isEmpty()) {
-                        gamingNotice = if (multiDestinations) "Revisa las dos URL y claves. Usa destinos distintos."
-                            else "Revisa el servidor RTMP y la clave por separado"
-                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-                    ) {
-                        gamingNotice = "Permite las notificaciones para ver el estado de Gaming"
-                        pendingCapture = true
-                        try {
-                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                        } catch (_: RuntimeException) {
-                            pendingCapture = false
-                            gamingNotice = "No se pudo abrir el permiso de notificaciones."
-                        }
-                    } else {
-                        pendingCapture = true
-                        requestGamingProjection = true
-                    }
-                },
-                onStop = {
-                    context.startService(Intent(context, ScreenStreamService::class.java).setAction(ScreenStreamService.ACTION_STOP))
-                }
-            )
             "ESCENAS" -> ScenesPanel(title, { title = it }, quality, { quality = it; saveSettings() })
             "AJUSTES" -> SettingsPanel(
                 quality,
@@ -612,6 +644,20 @@ private fun StudioScreen() {
             )
         }
         }
+        }
+        }
+    }
+}
+
+// Retain the editor and its scroll state across a chat test. The inactive
+// editor is neither placed nor exposed to accessibility or touch input.
+@Composable
+private fun GamingHost(visible: Boolean, content: @Composable () -> Unit) {
+    val modifier = if (visible) Modifier else Modifier.clearAndSetSemantics {}
+    Layout(content = { Box(Modifier.fillMaxSize()) { content() } }, modifier = modifier.fillMaxSize()) { children, constraints ->
+        val panel = if (visible) children.single().measure(constraints) else null
+        layout(constraints.maxWidth, constraints.maxHeight) {
+            panel?.placeRelative(0, 0)
         }
     }
 }
@@ -1163,9 +1209,10 @@ private fun BubblePreview() {
     var paused by remember { mutableStateOf(false) }
     var hint by remember { mutableStateOf("") }
     Row(verticalAlignment = Alignment.CenterVertically) {
-        AndroidView(modifier = Modifier.size(48.dp), factory = { ctx ->
-            LiveBubble(ctx).apply { setOnClickListener { expanded = !expanded } }
-        }, update = { it.signal(true,muted) })
+        Surface(onClick = { expanded = !expanded }, modifier = Modifier.size(48.dp),
+            color = if (muted) StreamDanger else StreamPurple, shape = RoundedCornerShape(50)) {
+            Box(contentAlignment = Alignment.Center) { StudioBrand(40) }
+        }
         TextButton(onClick = { expanded = !expanded }) {
             Text(if (expanded) "Cerrar prueba" else "Probar botón flotante")
         }

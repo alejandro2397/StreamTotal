@@ -4,6 +4,14 @@ package com.alejandro.streamtotal
 // may stop the same trial. Invalidate it before any teardown callbacks run.
 internal class ChatTrial {
     private var cleanup: (() -> Unit)? = null
+    var disposed = false
+        private set
+
+    // Called before switching tabs as well as on Activity disposal.
+    fun dispose() {
+        disposed = true
+        stop()
+    }
 
     fun attach(stopFeed: () -> Unit, stopPlayer: () -> Unit): () -> Unit {
         stop()
@@ -11,6 +19,10 @@ internal class ChatTrial {
             runCatching { stopFeed() }
             runCatching { stopPlayer() }
             Unit
+        }
+        if (disposed) {
+            release()
+            return {}
         }
         cleanup = release
         return { if (cleanup === release) stop() }

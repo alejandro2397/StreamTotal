@@ -49,21 +49,21 @@ private fun HelpLink(label: String, link: String) {
 }
 
 @Composable
-internal fun AlertsStudio(prefs: SharedPreferences, back: () -> Unit) {
+internal fun AlertsStudio(prefs: SharedPreferences, trial: ChatTrial, back: () -> Unit) {
     val context = LocalContext.current
     var o by remember { mutableStateOf(alertOptions(prefs)) }
-    val trial = remember { ChatTrial() }
     var demo by remember { mutableStateOf(AudienceStatus()) }
     var checking by remember { mutableStateOf(false) }
     var listening by remember { mutableStateOf(false) }
     var checkingVideo by remember { mutableStateOf(false) }
     var videoResult by remember { mutableStateOf<VideoSnapshot?>(null) }
     LaunchedEffect(checkingVideo) {
-        if (!checkingVideo) return@LaunchedEffect
+        if (!checkingVideo || trial.disposed) return@LaunchedEffect
         try {
-            videoResult = checkOnce(context,o)
+            val result = checkOnce(context,o)
+            if (!trial.disposed) videoResult = result
         } finally {
-            checkingVideo = false
+            if (!trial.disposed) checkingVideo = false
         }
     }
     var details by remember { mutableStateOf(false) }
@@ -86,39 +86,45 @@ internal fun AlertsStudio(prefs: SharedPreferences, back: () -> Unit) {
         listening = false
         diagnostics = emptyMap()
     }
-    DisposableEffect(trial) { onDispose { trial.stop() } }
+    DisposableEffect(trial) { onDispose { trial.dispose() } }
     LaunchedEffect(checking) {
-        if (!checking) return@LaunchedEffect
-        val feed = AudienceFeeds(context.applicationContext, o, {}, {}, { name, msg -> diagnostics = diagnostics + (name to msg) })
+        if (!checking || trial.disposed) return@LaunchedEffect
+        val feed = AudienceFeeds(context.applicationContext, o, {}, {}, { name, msg -> if (!trial.disposed) diagnostics = diagnostics + (name to msg) })
         try {
             feed.start()
             delay(14_000)
         } finally {
             feed.close()
-            checking = false
+            if (!trial.disposed) checking = false
         }
     }
     LaunchedEffect(listening) {
-        if (!listening) return@LaunchedEffect
+        if (!listening || trial.disposed) return@LaunchedEffect
         trial.stop()
         demo = AudienceStatus()
         val local = o.copy(elements = "", facebook = "", pageToken = "", commandOnly = true, readChat = true, showChat = true)
-        val player = AlertDirector(context, local, AlertMixer(), null) { demo = it }
+        val player = AlertDirector(context, local, AlertMixer(), null) { if (!trial.disposed) demo = it }
         val feed = AudienceFeeds(context.applicationContext, local, player::receive, player::retract) { name, msg ->
-            diagnostics = diagnostics + (name to msg)
+            if (!trial.disposed) diagnostics = diagnostics + (name to msg)
         }
         val finishTrial = trial.attach(feed::close, player::close)
         try {
             seconds = 90
             feed.start()
-            while (seconds > 0) { delay(1000L); seconds-- }
+            while (seconds > 0 && !trial.disposed) {
+                delay(1000L)
+                if (!trial.disposed) seconds--
+            }
         } finally {
             finishTrial()
-            listening = false
-            demo = AudienceStatus()
+            if (!trial.disposed) {
+                listening = false
+                demo = AudienceStatus()
+            }
         }
     }
     fun test(paid: Boolean, gift: Boolean = false, like: Boolean = false) {
+        if (trial.disposed) return
         trial.stop()
         demo = AudienceStatus()
         val sample = if (like) AudienceEvent("yt:example","YouTube","Carlos","!like",chatAuthorId = "example")
@@ -126,7 +132,7 @@ internal fun AlertsStudio(prefs: SharedPreferences, back: () -> Unit) {
             else if (paid) AudienceEvent("demo", "PRUEBA · SUPER CHAT", "Andrea", "¡Vamos, Ale! Saludos desde Izalco.", "2 USD", true)
             else AudienceEvent("demo", "PRUEBA · CHAT", "Mario", "!voz ¡Qué buen partido, Ale!")
         val player = AlertDirector(context, o.copy(readChat = true, commandOnly = false, blocked = "", thankNamed = true),
-            AlertMixer(), null) { demo = it }
+            AlertMixer(), null) { if (!trial.disposed) demo = it }
         trial.attach({}, player::close)
         player.receive(sample)
     }
