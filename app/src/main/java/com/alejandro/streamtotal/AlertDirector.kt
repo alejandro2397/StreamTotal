@@ -29,10 +29,13 @@ internal object Audience {
         return instance
     }
     fun end(instance: AlertDirector?) {
-        if (instance == null || live !== instance) return
+        if (live !== instance) return
         live = null
-        instance.close()
+        instance?.close()
         current.value = AudienceStatus()
+    }
+    fun failed() {
+        current.value = AudienceStatus(sources = mapOf("Alertas" to "No se pudieron iniciar. Revisa la configuración en Alertas."))
     }
     fun skip() { live?.skip() }
     fun pause() { live?.pause() }
@@ -70,7 +73,7 @@ internal class AlertDirector(
         }
     }
 
-    fun connection(sending: Boolean, counts: YouTubeCounts? = null) {
+    fun connection(sending: Boolean, counts: YouTubeCounts? = null, lookup: YouTubeLookup? = null) {
         if (preview || closed) return
         if (options.thankTotals) {
             val activeLikes = counts?.likes?.takeIf { sending && !status.paused }
@@ -86,7 +89,7 @@ internal class AlertDirector(
             feeds = AudienceFeeds(app, options, ::receive, ::retract) { name, detail ->
                 change(status.copy(sources = status.sources + (name to detail)))
             }
-            feeds?.start()
+            feeds?.start(lookup)
             if (status.sources.isEmpty()) change(status.copy(sources = mapOf("Alertas" to "Sin fuentes. Configúralas antes de transmitir.")))
         }
         pump()

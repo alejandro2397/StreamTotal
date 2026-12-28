@@ -45,12 +45,12 @@ internal class AudienceFeeds(
         private val cleanup = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     }
 
-    fun start() {
+    fun start(lookup: YouTubeLookup? = null) {
         if (closed) return
         val target = youtubeTarget(config.youtube)
         val yt = "YouTube"
         if (target != null && config.googleKey.isNotBlank()) {
-            val session = YouTubeChat(target, ::google, event, remove) { status(yt, it) }
+            val session = YouTubeChat(target, ::google, event, remove, { status(yt, it) }, lookup ?: YouTubeLookup(target))
             poll(yt) { session.step() }
         } else if (config.googleKey.isNotEmpty() || config.youtube.isNotEmpty()) {
             status(yt, "Falta el video, el @canal o la clave API")

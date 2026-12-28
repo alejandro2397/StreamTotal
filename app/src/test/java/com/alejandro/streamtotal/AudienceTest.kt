@@ -53,11 +53,11 @@ class AudienceTest {
         assertEquals(2, stopped)
     }
 
-    @Test fun channelChatWorksWithoutVideoVerificationAndSafeStartIsTemporary() {
+    @Test fun channelCanVerifyAndSafeStartIsTemporary() {
         val saved = AlertOptions(enabled = true, readChat = true, checkVideo = true,
             youtube = "@AleFF", googleKey = "example", gameChat = true)
         assertEquals("@AleFF", youtubeTarget(saved.youtube)?.handle)
-        assertEquals(VideoCheck.NEED_LINK, checkSetup(saved))
+        assertEquals(VideoCheck.CHECKING, checkSetup(saved))
         val safe = gamingAlerts(saved, true)
         assertFalse(safe.enabled)
         assertEquals(VideoCheck.OFF, checkSetup(safe))
@@ -177,7 +177,7 @@ class AudienceTest {
                     assertEquals("video",params["type"])
                     JSONObject("""{"items":[{"id":{"videoId":"v"}}]}""")
                 }
-                "videos" -> JSONObject("""{"items":[{"snippet":{"channelId":"UC1"},"liveStreamingDetails":{"activeLiveChatId":"C"}}]}""")
+                "videos" -> JSONObject("""{"items":[{"id":"v","snippet":{"channelId":"UC1"},"liveStreamingDetails":{"activeLiveChatId":"C"}}]}""")
                 "liveChat/messages" -> {
                     assertEquals("C",params["liveChatId"])
                     when(page++) {
@@ -205,12 +205,15 @@ class AudienceTest {
     @Test fun ambiguousOrMissingChannelBroadcastIsBounded() = runBlocking {
         for (multiple in listOf(true,false)) {
             var calls = 0
-            val chat = YouTubeChat(YouTubeTarget(channel="UC1"), { method, _ ->
+            val target = YouTubeTarget(channel="UC1")
+            var now = 0L
+            val lookup = YouTubeLookup(target) { now }
+            val chat = YouTubeChat(target, { method, _ ->
                 assertEquals("search",method)
                 calls++
                 if (multiple) JSONObject("""{"items":[{},{}]}""") else JSONObject("""{"items":[]}""")
-            }, {}, {}, {})
-            val failure = runCatching { repeat(7) { chat.step() } }.exceptionOrNull()
+            }, {}, {}, {}, lookup)
+            val failure = runCatching { repeat(7) { now += chat.step() } }.exceptionOrNull()
             assertTrue(failure is YouTubeStop)
             assertEquals(if (multiple) 1 else 6, calls)
         }

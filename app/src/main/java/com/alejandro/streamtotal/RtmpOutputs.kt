@@ -14,6 +14,7 @@ internal class RtmpOutputs {
     @Volatile private var links = emptyList<Link>()
     private var previous = GamingState()
     private var monitor: PublicationMonitor? = null
+    val lookup get() = monitor?.lookup
     private var retries = 0
     private var droppedFrames = 0L
     private var lostAudio = 0L
@@ -90,7 +91,7 @@ internal class RtmpOutputs {
         val snapshot = monitor?.result?.takeIf { previous.youtubeSending }
         val check = snapshot?.check
         val extra = if (check == null) "" else " · " + check.label
-        previous = previous.copy(status = previous.status + extra, publication = check, counts = snapshot?.counts, retries = retries,
+        previous = previous.copy(status = previous.status + extra, publication = check, counts = snapshot?.counts, publicationHint = snapshot?.detail, retries = retries,
             audioDrops = lostAudio, pressureSamples = pressureSamples, droppedFrames = droppedFrames, backpressure = backpressure && previous.sending)
         update(previous)
     }

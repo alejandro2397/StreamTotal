@@ -29,7 +29,9 @@ internal data class GamingState(
     val audioDrops: Long = 0L,
     val pressureSamples: Int = 0,
     val encodedFps: Int? = null,
-    val counts: YouTubeCounts? = null
+    val counts: YouTubeCounts? = null,
+    val publicationHint: String? = null,
+    val safeMode: Boolean = false
 ) {
     val sending get() = running && bitrate > 0L
     val youtubeSending get() = sending && outputs.count { it.label == "YouTube" } == 1 &&
@@ -176,5 +178,16 @@ internal class UploadPressure {
         val result = dropped || congested || high || (moderate && buffering)
         buffering = moderate
         return result
+    }
+}
+
+internal fun viewerBadge(state: GamingState): String {
+    val n = state.counts?.viewers
+    return when {
+        !state.youtubeSending -> "…"
+        n != null -> "◉ $n"
+        state.publication == VideoCheck.PUBLIC || state.publication == VideoCheck.UNLISTED -> "◉ —"
+        state.publication == null || state.publication == VideoCheck.CHECKING || state.publication == VideoCheck.SEARCHING -> "…"
+        else -> "YT !"
     }
 }

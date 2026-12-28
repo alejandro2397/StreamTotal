@@ -447,6 +447,8 @@ internal fun StudioScreen(settings: android.content.SharedPreferences? = null) {
             GamingHost(visible = tab == "🎮 GAMING") {
                 GamingPanel(
                     prefs = prefs,
+                    visible = tab == "🎮 GAMING",
+                    editAlerts = { selectTab("ALERTAS") },
                     running = gaming.running,
                     transport = gaming,
                     pendingCapture = pendingCapture,
@@ -554,7 +556,7 @@ internal fun StudioScreen(settings: android.content.SharedPreferences? = null) {
                             stopOne = { index -> runCatching { multi.stopStream(MultiType.RTMP, index) } },
                             report = { state ->
                                 cameraCounts = state.counts
-                                cameraAlerts?.connection(state.sending, state.counts)
+                                cameraAlerts?.connection(state.sending, state.counts, cameraOutputs.lookup)
                                 if (!state.running) endCamera(state.status)
                                 else {
                                     status = state.status
@@ -805,6 +807,8 @@ private fun LivePanel(
 @Composable
 private fun GamingPanel(
     prefs: android.content.SharedPreferences,
+    visible: Boolean,
+    editAlerts: () -> Unit,
     running: Boolean,
     transport: GamingState,
     pendingCapture: Boolean,
@@ -893,10 +897,12 @@ private fun GamingPanel(
                     }
                     HorizontalDivider(color = Color.White.copy(alpha = .18f))
                     if (running) {
-                        transport.publication?.let { value ->
+                        if (transport.safeMode) {
+                            Text("Inicio seguro · sin contador, chat ni burbuja durante esta sesión.", color = Color(0xFFFFDF98))
+                        } else transport.publication?.let { value ->
                             Text(value.label, color = if (transport.confirmed) Color(0xFF63F4CD) else Color(0xFFFFDF98),
                                 style = MaterialTheme.typography.titleSmall)
-                            Text(value.hint, color = Color.White, style = MaterialTheme.typography.bodySmall)
+                            Text(transport.publicationHint ?: value.hint, color = Color.White, style = MaterialTheme.typography.bodySmall)
                         }
                         transport.counts?.let { YouTubeScore(it) }
                         if (transport.backpressure) Text("Subida saturada · ajustando calidad", color = Color(0xFFFFDF98))
@@ -922,6 +928,9 @@ private fun GamingPanel(
                         Text("Solo para esta transmisión. Conserva el audio del juego y el micrófono según tus ajustes. Omite el chat, los avisos, los contadores y la burbuja. Detén desde la app o la notificación.",
                             style = MaterialTheme.typography.bodySmall, color = Color.DarkGray)
                     }
+                }
+                if (visible && (destinationLabel(server,0) == "YouTube" || (dual && destinationLabel(secondServer,1) == "YouTube"))) {
+                    YouTubeSetup(prefs, safeStart, editAlerts)
                 }
                 LastBroadcast(prefs)
             }

@@ -28,6 +28,9 @@ class FloatingControlService : Service() {
     private lateinit var params: WindowManager.LayoutParams
     private lateinit var root: FrameLayout
     private lateinit var bubble: LiveBubble
+    private lateinit var audienceCount: TextView
+    private val showViewers get() = options.checkVideo &&
+        ScreenStreamService.state.value.outputs.any { it.label == "YouTube" }
     private lateinit var panel: FloatingPanel
     private lateinit var options: AlertOptions
     private var dock = DockPosition()
@@ -84,6 +87,18 @@ class FloatingControlService : Service() {
             }
         }
         root.addView(bubble,FrameLayout.LayoutParams(px(48),px(48)))
+        audienceCount = TextView(this).apply {
+            gravity = Gravity.CENTER
+            setTextColor(mint)
+            textSize = 12f
+            maxLines = 1
+            includeFontPadding = false
+            background = pill(0xff191134.toInt(), 10, 0xff514377.toInt())
+            if (Build.VERSION.SDK_INT >= 26)
+                setAutoSizeTextTypeUniformWithConfiguration(8,12,1,android.util.TypedValue.COMPLEX_UNIT_SP)
+            setOnClickListener { expand(true) }
+        }
+        root.addView(audienceCount,FrameLayout.LayoutParams(px(48),px(21),Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
         root.addView(android.widget.ScrollView(this).apply {
             isFillViewport = false
             overScrollMode = View.OVER_SCROLL_NEVER
@@ -105,7 +120,7 @@ class FloatingControlService : Service() {
             }.collect { (state,_,audience) ->
                 if (!state.running) stopSelf() else {
                     refresh()
-                    val cue = audience.cue?.takeIf { !it.event.support && options.gameChat && options.enabled }
+                    val cue = audience.cue?.takeIf { options.gameChat && options.enabled }
                     if (cue !== lastCue) {
                         lastCue = cue
                         showComment(cue)
@@ -125,7 +140,25 @@ class FloatingControlService : Service() {
         val s = ScreenStreamService.state.value
         val muted = ScreenStreamService.muted.value
         bubble.signal(s.sending, muted == true, s.confirmed)
-        if (!open) return
+        val show = !open && showViewers
+        audienceCount.visibility = if (show) View.VISIBLE else View.GONE
+        if (show) {
+            val value = s.counts?.viewers
+            val label = viewerBadge(s)
+            if (audienceCount.text != label) {
+                audienceCount.text = label
+                audienceCount.contentDescription = value?.let { "$it espectadores en YouTube" }
+                    ?: (s.publicationHint ?: "Esperando espectadores de YouTube")
+            }
+        }
+        if (!open) {
+            val height = minOf(screenH,px(if (show) 71 else 48))
+            if (attached && params.height != height) {
+                params.height = height
+                snap()
+            }
+            return
+        }
         val elapsed = if (s.sending) (SystemClock.elapsedRealtime() - s.startedAt).coerceAtLeast(0L) / 1000L else 0L
         panel.render(s, elapsed, muted, Audience.state.value.paused)
     }
@@ -173,7 +206,7 @@ class FloatingControlService : Service() {
         params.width = if (value) minOf(screenW,px(242)) else px(48)
         panel.measure(View.MeasureSpec.makeMeasureSpec(params.width,View.MeasureSpec.EXACTLY),
             View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED))
-        params.height = if (value) minOf(screenH,panel.measuredHeight) else px(48)
+        params.height = if (value) minOf(screenH,panel.measuredHeight) else minOf(screenH,px(if (showViewers) 71 else 48))
         snap()
         restartTimeout()
     }
@@ -268,7 +301,7 @@ class FloatingControlService : Service() {
                     ellipsize = TextUtils.TruncateAt.END
                 })
             }
-            row(cue.event.author,mint,1)
+            row(listOf(cue.event.author, cue.event.amount).filter { it.isNotBlank() }.joinToString(" · "),mint,1)
             row(cue.event.message,Color.WHITE,2)
         }
         val p = window(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE).apply {

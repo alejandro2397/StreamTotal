@@ -177,13 +177,13 @@ class GamingTest {
         assertFalse(stopped.confirmed)
     }
 
-    @Test fun monitorIsOptionalAndDoesNotUseAChannelAsVideo() {
+    @Test fun monitorSupportsHandlesButRejectsRtmpKeys() {
         val options = AlertOptions(youtube = "https://www.youtube.com/live/AbcD123_xyz?si=test")
         assertEquals(VideoCheck.OFF,checkSetup(options))
         assertEquals(VideoCheck.NEED_KEY,checkSetup(options.copy(checkVideo=true)))
         val ready = options.copy(checkVideo=true,googleKey="test")
         assertEquals(VideoCheck.CHECKING,checkSetup(ready))
-        assertEquals(VideoCheck.NEED_LINK,checkSetup(ready.copy(youtube="@canal")))
+        assertEquals(VideoCheck.CHECKING,checkSetup(ready.copy(youtube="@canal")))
         assertEquals(VideoCheck.NEED_LINK,checkSetup(ready.copy(youtube="rtmps://example.org/live2/invalid")))
     }
 

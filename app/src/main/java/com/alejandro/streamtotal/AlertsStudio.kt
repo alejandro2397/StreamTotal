@@ -199,20 +199,22 @@ internal fun AlertsStudio(prefs: SharedPreferences, trial: ChatTrial, back: () -
             StudioToggle("Verificar video al transmitir",o.checkVideo,true) { save(o.copy(checkVideo=it)) }
             Text("Muestra espectadores y Me gusta en Gaming, Cámara y el panel flotante. Se actualizan aproximadamente cada 20 s. Una raya indica que YouTube no facilitó la cifra.",
                 color = night, style = MaterialTheme.typography.bodySmall)
-            Text("Usa el enlace exacto de cada directo y tu clave API de Google. La consulta es opcional, consume cuota y funciona aunque desactives el chat. Nunca pegues la clave RTMPS aquí.",
+            Text("Con @canal se busca un único directo público. Si hay varios o no está listado, pega el enlace del video. La consulta consume cuota. Nunca pegues aquí tu clave de transmisión.",
                 color = grey, style = MaterialTheme.typography.bodySmall)
             if (o.checkVideo && checkSetup(o) != VideoCheck.CHECKING)
                 Text(checkSetup(o).hint, color = Color(0xFFA62349))
-            if (videoId(o.youtube) != null) {
+            if (youtubeTarget(o.youtube) != null) {
                 Button(onClick = { videoResult = null; checkingVideo = true }, enabled = !checkingVideo && o.googleKey.isNotBlank(),
                     modifier = Modifier.fillMaxWidth()) {
                     Text(if (checkingVideo) "Consultando…" else "Consultar estado del video")
                 }
                 videoResult?.let {
-                    Text(it.check.label + " · " + it.check.hint, color = if (it.check == VideoCheck.PUBLIC) Color(0xFF086348) else grey)
+                    Text(it.check.label + " · " + it.detail, color = if (it.check == VideoCheck.PUBLIC) Color(0xFF086348) else grey)
                     it.counts?.let { numbers -> YouTubeScore(numbers) }
                 }
-                HelpLink("Abrir video en YouTube","https://www.youtube.com/watch?v=${videoId(o.youtube)}")
+                (videoId(o.youtube) ?: videoResult?.video)?.let { id ->
+                    HelpLink("Abrir video en YouTube","https://www.youtube.com/watch?v=$id")
+                }
             }
             Text("Se verifica el video elegido. Comprueba en Studio que la señal de la vista previa corresponde a tu partida.", color = grey,
                 style = MaterialTheme.typography.bodySmall)
@@ -246,7 +248,7 @@ internal fun AlertsStudio(prefs: SharedPreferences, trial: ChatTrial, back: () -
                 if (!o.enabled) Text("Activa las alertas en la sección de YouTube.",color = Color(0xFFA62349))
                 if (!validYoutube) Text("Configura el video y la clave API de Google.",color = Color(0xFFA62349))
                 if (o.thankTotals && checkSetup(o) != VideoCheck.CHECKING)
-                    Text("Para detectar aumentos, activa Verificar video al transmitir y usa el enlace exacto del directo.",color = Color(0xFFA62349))
+                    Text("Activa Verificar video al transmitir y configura el canal o el enlace del directo.",color = Color(0xFFA62349))
                 if (o.volume == 0) Text("Sube el volumen de alertas para escuchar los saludos.",color = Color(0xFFA62349))
             }
             Text("Usa el volumen de alertas. La lectura general del chat puede quedar apagada.", style = MaterialTheme.typography.bodySmall, color = grey)
@@ -383,10 +385,57 @@ internal fun YouTubeScore(values: YouTubeCounts) {
         Column(Modifier.weight(1f)) {
             Text("Espectadores", style = MaterialTheme.typography.labelMedium, color = Color(0xFFC6BDF0))
             Text(values.viewers?.toString() ?: "—", style = MaterialTheme.typography.titleLarge, color = Color(0xFF69F6CD))
+            if (values.viewers == null) Text("Sin cifra de YouTube", style = MaterialTheme.typography.bodySmall, color = Color.White)
         }
         Column(Modifier.weight(1f)) {
             Text("♥  Me gusta", style = MaterialTheme.typography.labelMedium, color = Color(0xFFFFBACC))
             Text(values.likes?.toString() ?: "—", style = MaterialTheme.typography.titleLarge, color = Color.White)
+        }
+    }
+}
+
+internal fun AlertOptions.withLiveTools() = copy(
+    enabled = true, checkVideo = true, gameChat = true, silentChat = true
+)
+
+@Composable
+internal fun YouTubeSetup(prefs: SharedPreferences, safe: Boolean, edit: () -> Unit) {
+    var saved by remember(prefs) { mutableStateOf(alertOptions(prefs)) }
+    val target = youtubeTarget(saved.youtube)
+    val context = LocalContext.current
+    val overlay = android.provider.Settings.canDrawOverlays(context)
+    val ready = saved.enabled && saved.checkVideo && saved.gameChat && (!saved.commandOnly || saved.silentChat)
+    Surface(Modifier.fillMaxWidth(), color = Color.White, shape = RoundedCornerShape(20.dp)) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("YouTube · espectadores y avisos", color = night, style = MaterialTheme.typography.titleMedium)
+            when {
+                safe -> Text("Desactiva Inicio seguro para usar el chat, el contador y la burbuja.", color = Color(0xFF92213D))
+                target == null || saved.googleKey.isBlank() -> {
+                    Text(if (target == null) "Falta el @canal o el enlace del directo." else "Falta la clave API de Google.", color = grey)
+                    OutlinedButton(onClick = edit) { Text("Configurar en Alertas") }
+                }
+                else -> {
+                    Text(if (target.video == null) "Se buscará un único directo público del canal." else
+                        "Se usará el video guardado. Si es de otro día, cambia el enlace o usa tu @canal.", color = grey)
+                    if (!ready) {
+                        Text("Activa los contadores, las alertas y los comentarios en la esquina. Al compartir toda la pantalla, los comentarios pueden salir en el video. Se conservan los ajustes de voz y los filtros de seguridad.",
+                            color = grey, style = MaterialTheme.typography.bodySmall)
+                        Button(onClick = {
+                            saved = saved.withLiveTools()
+                            saved.save(prefs)
+                        }, modifier = Modifier.fillMaxWidth()) { Text("Activar contador y avisos") }
+                    } else {
+                        Text("Contador y avisos activados", color = Color(0xFF086348))
+                        Text(when {
+                            !saved.readChat -> "Lectura del chat apagada. Puedes activarla en Alertas."
+                            saved.commandOnly -> "La voz solo lee mensajes que empiezan por !voz."
+                            else -> "Lectura del chat activada."
+                        }, color = grey, style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (!overlay) Text("Para verlos al jugar, activa la burbuja flotante en Calidad y sonido.", color = Color(0xFF92213D))
+                    TextButton(onClick = edit) { Text("Revisar canal y alertas") }
+                }
+            }
         }
     }
 }

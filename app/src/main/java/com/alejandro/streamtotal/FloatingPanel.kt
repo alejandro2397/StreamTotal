@@ -243,8 +243,11 @@ internal class FloatingPanel(context: Context, alerts: Boolean, private val show
         clock.text = if (state.sending) "●  $mode   " + formatTime(elapsed) else "●  $mode"
         clock.setTextColor(if (state.confirmed) mint else if (state.sending && !state.partial) violet else amber)
         val names = state.outputs.filter { it.rate > 0 && !it.ended }.joinToString(" + ") { it.label }
+        val chatStatus = if (demo) null else Audience.state.value.sources["YouTube"]
         subtitle = when {
             !state.sending -> state.status
+            paused -> "Avisos en pausa"
+            chatStatus != null && !chatStatus.startsWith("Chat conectado") -> chatStatus
             state.backpressure -> "Red saturada · ${state.rateText}"
             state.partial -> "$names · ${state.rateText}"
             else -> "${state.publication?.label ?: names.ifEmpty { "Gaming" }}  ·  ${state.rateText}"

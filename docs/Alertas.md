@@ -99,3 +99,11 @@ Se usan las API de [chat de YouTube](https://developers.google.com/youtube/data/
 - [Novedades de interacción de YouTube Live](https://blog.youtube/news-and-events/live-streaming-updates-monetization-tools/) y [controles móviles de Streamlabs](https://streamlabs.com/mobile-app/) para la participación y el control durante la partida.
 - [Momentos destacados de YouTube](https://support.google.com/youtube/answer/4522163?hl=es) y [marcadores de Twitch](https://help.twitch.tv/s/article/creating-highlights-and-stream-markers?language=es_MX) para los tiempos de jugadas.
 - [Diagnóstico de YouTube](https://support.google.com/youtube/answer/2853835?hl=es) y [conexión de OBS](https://obsproject.com/kb/stream-connection-troubleshooting) para distinguir lo que el emisor puede observar de lo que recibe el público.
+
+## Espectadores y chat en Gaming desde 0.5.5
+
+1. En **Alertas**, guarda tu @canal y la clave de YouTube Data API v3. Para los directos no listados o si emites varios al mismo tiempo, usa el enlace del video de hoy.
+2. En **Gaming** deja apagado **Inicio seguro**. Toca **Activar contador y avisos** y concede el permiso de mostrar sobre otras aplicaciones si quieres verlos encima del juego. El botón conserva los ajustes de voz y activa la presentación de los comentarios normales. Si compartes toda la pantalla, pueden aparecer en el video.
+3. El chat y los contadores comparten la búsqueda de un único directo público. Se realizan hasta seis búsquedas y la aplicación conserva el video seleccionado durante esa sesión. La transmisión puede seguir aunque falle la consulta.
+4. Debajo de la burbuja aparece la cifra de espectadores. Los puntos indican espera, una raya indica que YouTube omitió la cifra y **YT !** pide revisar el estado en Gaming. Abre el panel para ver los Me gusta. Las cifras se actualizan aproximadamente cada 20 segundos.
+5. Después de que indique **Chat conectado**, pide un mensaje nuevo desde otro teléfono. Si la lectura está activada y el filtro de voz sigue activo, prueba con `!voz Hola Ale`.

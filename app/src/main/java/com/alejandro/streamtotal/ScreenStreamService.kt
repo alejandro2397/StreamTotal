@@ -234,16 +234,18 @@ class ScreenStreamService : Service() {
                             alerts = runCatching {
                                 Audience.begin(applicationContext, options, mixer, encoder.getGlInterface())
                             }.getOrNull()
+                            if (alerts == null) Audience.failed()
                         }
                         try {
-                            alerts?.connection(next.sending, next.counts)
+                            alerts?.connection(next.sending, next.counts, outputs.lookup)
                         } catch (_: Exception) {
                             Audience.end(alerts)
                             alerts = null
+                            Audience.failed()
                         }
                         if (next.running) {
                             val recent = fps?.takeIf { SystemClock.elapsedRealtime() - fpsAt < 3000L && next.sending }
-                            publish(next.copy(encodedFps = recent))
+                            publish(next.copy(encodedFps = recent, safeMode = safe))
                         } else {
                             current.value = next
                             finish(next.status)

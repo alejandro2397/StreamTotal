@@ -20,6 +20,24 @@ import org.robolectric.annotation.LooperMode
 class GamingReturnTest {
     @get:Rule val ui = createEmptyComposeRule()
 
+    @Test fun quickSetupInGamingKeepsChannelAndEnablesBothServices() {
+        val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        val activity = controller.get()
+        try {
+            val prefs = activity.getSharedPreferences("quick_test", Context.MODE_PRIVATE)
+            AlertOptions(youtube = "@Example", googleKey = "invalid test").save(prefs)
+            activity.setContent { StudioScreen(prefs) }
+            ui.onNodeWithText("Activar contador y avisos").performScrollTo().performClick()
+            ui.onNodeWithText("Contador y avisos activados").assertExists()
+            val saved = alertOptions(prefs)
+            org.junit.Assert.assertTrue(saved.checkVideo && saved.enabled && saved.gameChat)
+            org.junit.Assert.assertEquals("@Example", saved.youtube)
+            assertFalse(ScreenStreamService.state.value.running)
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
     @Test fun topTabDuringChatTrialKeepsGamingAndCanRepeat() {
         val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         val activity = controller.get()
